@@ -38,6 +38,8 @@ FILL_VALUES: list[tuple[Any, str, Any]] = [
     (numpy.datetime64('2000-01-01',
                       'ns'), 'datetime64[ns]', 946684800000000000),
     (numpy.timedelta64(6, 'h'), 'timedelta64[h]', 6),
+    (numpy.datetime64('2000-01-01'), 'datetime64[ns]', 946684800000000000),
+    (numpy.timedelta64(1, 's'), 'timedelta64[ms]', 1000),
 ]
 
 #: Declared data types and their metadata forms for little-endian storage.

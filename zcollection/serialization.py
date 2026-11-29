@@ -65,6 +65,11 @@ def _encode_complex(value: Any, _dtype: numpy.dtype) -> Any:
             encode_fill_value(value.imag, scalar.imag.dtype))
 
 
+def _encode_time(value: Any, dtype: numpy.dtype) -> int:
+    """Encode a date or duration as an integer in the data type's unit."""
+    return int(numpy.asarray(value).astype(dtype).view('i8'))
+
+
 #: Encoders for fill values, indexed by data type kind.
 _ENCODERS: dict[str, Callable[[Any, numpy.dtype], Any]] = {
     'f': _encode_float,
@@ -74,8 +79,8 @@ _ENCODERS: dict[str, Callable[[Any, numpy.dtype], Any]] = {
     'c': _encode_complex,
     'S': lambda value, _dtype: str(base64.standard_b64encode(value), 'ascii'),
     'V': lambda value, _dtype: str(base64.standard_b64encode(value), 'ascii'),
-    'm': lambda value, _dtype: int(value.view('i8')),
-    'M': lambda value, _dtype: int(value.view('i8')),
+    'm': _encode_time,
+    'M': _encode_time,
 }
 
 
