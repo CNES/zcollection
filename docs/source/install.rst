@@ -11,7 +11,7 @@ Required dependencies
 - `fsspec <https://filesystem-spec.readthedocs.io/en/latest/>`_ (2024.12.0 or
   later)
 - `numcodecs <https://numcodecs.readthedocs.io/en/stable/>`_
-- `numpy <https://numpy.org/>`_ (1.20 or later)
+- `numpy <https://numpy.org/>`_ (2.0 or later)
 - `xarray <http://xarray.pydata.org/en/stable/>`_
 - `zarr <https://zarr.readthedocs.io/en/stable/>`_ (3.4 or later)
 
@@ -20,6 +20,8 @@ Optional dependencies
 
 - `pyarrow <https://arrow.apache.org/docs/python/>`_, required for the
   indexing API.
+- `tqdm <https://tqdm.github.io/>`_, required to display
+  :doc:`progress bars <progress>`.
 
 
 Installing ZCollection
@@ -44,9 +46,11 @@ Installing ZCollection
       To install ZCollection from source, first install its dependencies
       using conda::
 
-          $ conda install -c conda-forge dask distributed fasteners fsspec numcodecs numpy xarray zarr
+          $ conda install -c conda-forge dask distributed fasteners fsspec \
+              numcodecs numpy xarray zarr
 
-      Include ``pyarrow`` if you plan to use the indexing API.
+      Include ``pyarrow`` if you plan to use the indexing API, and ``tqdm``
+      if you want to display progress bars.
 
       Clone the repository and navigate to its directory::
 
@@ -67,8 +71,7 @@ suite, install the test dependencies::
 
     $ pip install '.[test]'
 
-This installs ``pytest`` and ``pytest-cov``. Alternatively, you can install
-``pytest`` separately using pip or conda.
+This installs ``pytest``, ``pytest-cov``, and ``tqdm``.
 
 From the root of the cloned repository, run::
 

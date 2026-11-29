@@ -146,14 +146,15 @@ conda-test:
   script:
     - VERSION_DATE="$(date -u -d "$CI_COMMIT_TIMESTAMP" +%Y%m%d%H%M%S)"
     - PACKAGE_VERSION="${DEV_VERSION_BASE}.dev${VERSION_DATE}"
-    # Install the built package and its declared dependencies in a fresh environment.
-    # PyArrow is optional for users, but required by the indexing tests.
+    # Install the built package and its declared dependencies in a fresh
+    # environment. PyArrow and tqdm are optional for users, but the indexing
+    # and progress tests require them.
     # Path normalization needs s3fs even when no S3 server is started.
     - >-
       mamba create -y -n test_pkg
       "python=$PYTHON_VERSION"
       "zcollection=$PACKAGE_VERSION"
-      pytest pyarrow s3fs
+      pytest pyarrow s3fs tqdm
       -c "$CI_PROJECT_DIR/build/conda_packages"
     - conda activate test_pkg
     - SITE_PACKAGES="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"

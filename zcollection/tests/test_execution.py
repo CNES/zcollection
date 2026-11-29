@@ -11,13 +11,14 @@ import json
 import os
 import pickle
 import time
+from unittest import mock
 import uuid
 
 import dask.config
 import dask.distributed
 import pytest
 
-from .. import execution
+from .. import execution, progress
 from .cluster import dask_client, dask_cluster  # noqa: F401
 
 if TYPE_CHECKING:
@@ -124,6 +125,128 @@ def test_collect_reports_empty_result_as_completed(client) -> None:
     assert info.value.completed == ('p0', )
     assert tuple(info.value.failed) == ('p2', )
     assert info.value.not_attempted == ('p3', )
+
+
+def test_progress_counts_skips_and_failures(client) -> None:
+    """Count skips and failures; leave the bar incomplete on early stop."""
+    values = {'skip': execution.SKIPPED}
+    with mock.patch('tqdm.auto.tqdm') as factory:
+        with pytest.raises(execution.PartitionErrors), progress():
+            execution.run(values.__getitem__, ('skip', 'fail', 'later'),
+                          NAMES[:3],
+                          client=client,
+                          npartitions=1,
+                          stop_on_error=True)
+        factory.assert_called_once()
+        assert factory.call_args.kwargs['total'] == 3
+        bar = factory.return_value
+        assert bar.update.call_count == 2
+        bar.set_postfix_str.assert_called_once_with('❌ 1 failed',
+                                                    refresh=False)
+        bar.close.assert_called_once_with()
+        execution.run(str, (0, ),
+                      NAMES[:1],
+                      client=client,
+                      npartitions=1,
+                      stop_on_error=True)
+        factory.assert_called_once()
+
+
+def test_progress_shows_task_and_result_failures(client) -> None:
+    """Advance for every outcome and count task and result-processing errors."""
+    values = {'ok': '1', 'skip': execution.SKIPPED, 'invalid': 'bad'}
+    with mock.patch('tqdm.auto.tqdm') as factory, progress():
+        with pytest.raises(execution.PartitionErrors) as info:
+            execution.collect(values.__getitem__,
+                              ('ok', 'skip', 'missing', 'invalid'),
+                              NAMES[:4],
+                              client=client,
+                              npartitions=1,
+                              stop_on_error=False,
+                              process_result=lambda _, result: int(result))
+    assert tuple(info.value.failed) == NAMES[2:4]
+    bar = factory.return_value
+    assert bar.update.call_count == 4
+    assert bar.set_postfix_str.call_args_list == [
+        mock.call('❌ 1 failed', refresh=False),
+        mock.call('❌ 2 failed', refresh=False),
+    ]
+
+
+def test_progress_counts_only_terminal_tasks(client) -> None:
+    """Advance the bar only for terminal tasks."""
+
+    def build_inputs(submit):
+        shared = submit(dict)
+        yield (shared, )
+        yield (shared, )
+
+    with mock.patch('tqdm.auto.tqdm') as factory, progress():
+        execution.run_with_dependencies(dict,
+                                        build_inputs,
+                                        NAMES[:2],
+                                        client=client,
+                                        npartitions=2,
+                                        stop_on_error=True)
+    factory.assert_called_once()
+    assert factory.call_args.kwargs['total'] == 2
+    assert factory.return_value.update.call_count == 2
+    factory.return_value.set_postfix_str.assert_not_called()
+
+
+def test_progress_drains_in_flight_tasks(dask_client) -> None:  # noqa: F811
+    """Count both in-flight tasks even when the first result is a failure."""
+    with mock.patch('tqdm.auto.tqdm') as factory, progress():
+        with pytest.raises(execution.PartitionErrors) as info:
+            execution.run(int,
+                          NAMES[:3],
+                          NAMES[:3],
+                          client=dask_client,
+                          npartitions=2,
+                          stop_on_error=True)
+    assert info.value.not_attempted == NAMES[2:3]
+    factory.assert_called_once()
+    assert factory.call_args.kwargs['total'] == 3
+    assert factory.return_value.update.call_count == 2
+
+
+@pytest.mark.parametrize('fail_on_create', [True, False],
+                         ids=['open', 'update'])
+def test_display_failure_allows_writes(client, tmp_path,
+                                       fail_on_create) -> None:
+    """All partitions are written when the progress display fails."""
+    with mock.patch('tqdm.auto.tqdm') as factory, progress():
+        bar = factory.return_value
+        failing_call = factory if fail_on_create else bar.update
+        failing_call.side_effect = BrokenPipeError()
+        written = execution.run(record,
+                                range(3),
+                                NAMES[:3],
+                                client=client,
+                                npartitions=1,
+                                stop_on_error=True,
+                                kwargs={'track': str(tmp_path)})
+    assert written == NAMES[:3]
+    assert items(tmp_path) == [0, 1, 2]
+    failing_call.assert_called_once()
+    if not fail_on_create:
+        bar.close.assert_called_once_with()
+
+
+def test_close_failure_preserves_partition_error(client) -> None:
+    """Preserve the partition error if closing the progress bar fails."""
+    with mock.patch('tqdm.auto.tqdm') as factory, progress():
+        factory.return_value.close.side_effect = OSError('log full')
+        with pytest.raises(execution.PartitionErrors) as info:
+            execution.run(int, ('1', 'bad', '3'),
+                          NAMES[:3],
+                          client=client,
+                          npartitions=1,
+                          stop_on_error=True)
+    factory.return_value.close.assert_called_once_with()
+    assert info.value.completed == NAMES[:1]
+    assert 'ValueError' in info.value.failed[NAMES[1]]
+    assert info.value.not_attempted == NAMES[2:3]
 
 
 def test_collect_processes_successful_results_in_the_caller(client) -> None:
@@ -300,7 +423,8 @@ def test_run_with_dependencies_reports_shared_failure(client, stop_on_error,
         yield (shared, )
         yield ({}, )
 
-    with pytest.raises(execution.PartitionErrors, match=failure) as info:
+    with (mock.patch('tqdm.auto.tqdm') as factory, progress(),
+          pytest.raises(execution.PartitionErrors, match=failure) as info):
         execution.run_with_dependencies(dict,
                                         build_inputs,
                                         NAMES[:4],
@@ -314,6 +438,11 @@ def test_run_with_dependencies_reports_shared_failure(client, stop_on_error,
         ('p2', failure),
     )
     assert info.value.not_attempted == not_attempted
+    # One failed terminal task can account for several failed partitions.
+    count = 1 if stop_on_error else 2
+    assert factory.return_value.set_postfix_str.call_args_list == [
+        mock.call(f'❌ {n} failed', refresh=False) for n in range(1, count + 1)
+    ]
 
 
 def test_run_with_dependencies_reports_unknown_partition(client) -> None:

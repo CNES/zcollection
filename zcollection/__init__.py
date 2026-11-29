@@ -9,6 +9,7 @@ ZCollection
 Work with partitioned datasets stored as Zarr groups.
 """
 from . import merging, migration, partitioning
+from ._progress import progress
 from .collection import Collection
 from .collection.abc import Indexer, PartitionFilter, PartitionFilterCallback
 from .collection.callable_objects import (
@@ -67,5 +68,6 @@ __all__ = (
     'open_collection',
     'open_view',
     'partitioning',
+    'progress',
     'version',
 )

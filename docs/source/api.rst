@@ -99,6 +99,14 @@ Migration
    zcollection.migration.status
    zcollection.migration.view_status
 
+Progress reporting
+==================
+
+.. autosummary::
+   :toctree: _generated/
+
+   zcollection.progress
+
 Exceptions
 ==========
 

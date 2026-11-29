@@ -155,3 +155,6 @@ to eight concurrent partition tasks:
 
 Within each task, the variables of a partition are written in parallel
 using the threads of its Dask worker.
+
+To display a progress bar during insertion, with or without Dask, see
+:doc:`progress`.

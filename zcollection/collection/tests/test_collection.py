@@ -37,6 +37,7 @@ from ... import (
     merging,
     meta,
     partitioning,
+    progress,
     storage,
     store,
     sync,
@@ -156,6 +157,23 @@ def fail_on_the_fourth_day(existing_ds: dataset.Dataset,
     if inserted_ds['time'].values[0] == numpy.datetime64('2000-01-04', 'ns'):
         raise ValueError('merge failed')
     return inserted_ds
+
+
+@pytest.mark.parametrize('distributed', [False, True])
+def test_insert_progress(tmp_path, distributed, request) -> None:
+    """An insertion displays one step per daily partition."""
+    if distributed:
+        request.getfixturevalue('dask_client')
+    data = ten_daily_partitions()
+    zcol = convenience.create_collection('time', data,
+                                         partitioning.Date(('time', ), 'D'),
+                                         str(tmp_path / 'collection'))
+    with mock.patch('tqdm.auto.tqdm') as factory, progress():
+        written = zcol.insert(data, distributed=distributed)
+    assert len(written) == 10
+    factory.assert_called_once()
+    assert factory.call_args.kwargs['total'] == 10
+    assert factory.return_value.update.call_count == 10
 
 
 @pytest.mark.usefixtures('dask_client')

@@ -31,6 +31,7 @@ import uuid
 import distributed
 
 from . import dask_utils
+from ._progress import partition_progress
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
@@ -203,8 +204,9 @@ def collect(
     partition_items = list(items)
     kwargs = dict(kwargs or {})
     if client is None:
-        outcomes = _run_sequential(func, partition_items, stop_on_error,
-                                   kwargs, process_result)
+        with partition_progress(len(names)) as advance:
+            outcomes = _run_sequential(func, partition_items, stop_on_error,
+                                       kwargs, process_result, advance)
     else:
         prefix = getattr(func, '__name__', 'partition')
 
@@ -220,13 +222,16 @@ def collect(
             return _process_result(process_result, partition_items[index],
                                    result)
 
-        outcomes = _run_distributed(
-            client,
-            submit_tasks,
-            npartitions or dask_utils.dask_workers(client, cores_only=True),
-            stop_on_error,
-            failed=lambda result: isinstance(result, _Failure),
-            process_result=finish if process_result is not None else None)
+        width = npartitions or dask_utils.dask_workers(client, cores_only=True)
+        with partition_progress(len(names)) as advance:
+            outcomes = _run_distributed(
+                client,
+                submit_tasks,
+                width,
+                stop_on_error,
+                advance=advance,
+                failed=lambda result: isinstance(result, _Failure),
+                process_result=finish if process_result is not None else None)
     return _checked_results(outcomes, names)
 
 
@@ -324,11 +329,14 @@ def run_with_dependencies(
         results: dict[int, Any] = {}
         inputs = _indexed_dependency_inputs(build_inputs, execute,
                                             partition_count)
-        for index, args in inputs:
-            result = _check_dependency_result(_call(func, *args))
-            results[index] = result
-            if result and stop_on_error:
-                break
+        with partition_progress(partition_count) as advance:
+            for index, args in inputs:
+                result = _check_dependency_result(_call(func, *args))
+                results[index] = result
+                if advance is not None:
+                    advance(bool(result))
+                if result and stop_on_error:
+                    break
     else:
         width = npartitions or dask_utils.dask_workers(client, cores_only=True)
 
@@ -344,12 +352,14 @@ def run_with_dependencies(
             for _, task_args in task_inputs:
                 yield submit(func, *task_args)
 
-        results = _run_distributed(client,
-                                   submit_tasks,
-                                   width,
-                                   stop_on_error,
-                                   failed=bool,
-                                   check_result=_check_dependency_result)
+        with partition_progress(partition_count) as advance:
+            results = _run_distributed(client,
+                                       submit_tasks,
+                                       width,
+                                       stop_on_error,
+                                       advance=advance,
+                                       failed=bool,
+                                       check_result=_check_dependency_result)
     outcomes = _dependency_outcomes(results, names)
     # Stopping on error may leave the builder only partly consumed. Report
     # partition failures before checking for missing argument tuples.
@@ -443,16 +453,18 @@ def _wait_and_release(futures: Iterable[distributed.Future[Any]]) -> None:
             future.release()
 
 
-def _run_sequential(
-        func: Callable[..., Any], items: list[Any], stop_on_error: bool,
-        kwargs: dict[str, Any],
-        process_result: Callable[[Any, Any], Any] | None) -> dict[int, Any]:
+def _run_sequential(func: Callable[..., Any], items: list[Any],
+                    stop_on_error: bool, kwargs: dict[str, Any],
+                    process_result: Callable[[Any, Any], Any] | None,
+                    advance: Callable[[bool], None] | None) -> dict[int, Any]:
     """Process partitions sequentially in the calling process."""
     outcomes: dict[int, Any] = {}
     for index, item in enumerate(items):
         result = _call(func, item, kwargs=kwargs)
         result = _process_result(process_result, item, result)
         outcomes[index] = result
+        if advance is not None:
+            advance(isinstance(result, _Failure))
         if stop_on_error and isinstance(result, _Failure):
             break
     return outcomes
@@ -464,6 +476,7 @@ def _run_distributed(
     width: int,
     stop_on_error: bool,
     *,
+    advance: Callable[[bool], None] | None,
     failed: Callable[[Any], bool],
     process_result: Callable[[int, Any], Any] | None = None,
     check_result: Callable[[Any], Any] | None = None,
@@ -488,6 +501,8 @@ def _run_distributed(
         width: Maximum number of terminal tasks in flight.
         stop_on_error: Whether to stop admitting terminal tasks after the
             first failure. Already admitted tasks can finish.
+        advance: Optional callback receiving the failure status of each
+            terminal task after its result has been processed and recorded.
         failed: Function determining whether a result represents a failure.
         process_result: Optional function called with the task index and
             result in the calling process. Its return value replaces the
@@ -553,6 +568,8 @@ def _run_distributed(
                 result = process_result(index, result)
                 stopped = stopped or (stop_on_error and failed(result))
             outcomes[index] = result
+            if advance is not None:
+                advance(failed(result))
     except BaseException:
         # distributed.wait uses the current client.
         with client.as_current():

@@ -11,6 +11,8 @@ variables using values from another dataset.
 Both methods are also available on views, where they update the view's
 own variables.
 
+To display a progress bar during an update, see :doc:`progress`.
+
 The following examples use the same nine daily measurements as
 :doc:`computing`, divided into three segments containing three, two,
 and four samples.

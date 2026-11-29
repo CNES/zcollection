@@ -29,5 +29,6 @@ partition management, failure handling, index maintenance, and migration.
    updating
    managing
    failures
+   progress
    partition_index
    migration

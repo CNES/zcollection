@@ -8,6 +8,8 @@ New features
 ^^^^^^^^^^^^
 
 * Collections can be read and written without a Dask cluster (:pr:`16`).
+* :py:func:`zcollection.progress` displays progress bars and failure counts
+  for partition operations, with or without Dask. See :doc:`progress`.
 * ``partitions``, ``load``, ``update``, ``map``, and ``map_overlap``
   accept ``selected_partitions`` on both collections and views.
   :py:meth:`.Collection.drop_partitions` also accepts it on collections.

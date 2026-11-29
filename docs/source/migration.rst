@@ -100,6 +100,9 @@ For example, to migrate a local collection to S3:
                                 "bucket/mycollection",
                                 target_filesystem="s3")
 
+To display a progress bar while migrating, checking, or pruning partitions,
+see :doc:`progress`.
+
 
 What changes on disk
 ~~~~~~~~~~~~~~~~~~~~

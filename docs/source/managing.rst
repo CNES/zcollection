@@ -205,3 +205,5 @@ Each partition is processed in a separate task, with at most
 
 Immutable variables are handled differently: they are added and removed
 directly in the calling process, without a Dask task.
+
+To display a progress bar for these operations, see :doc:`progress`.
