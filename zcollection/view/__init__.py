@@ -8,7 +8,7 @@ View of a reference collection.
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 import contextlib
 import copy
 import functools
@@ -29,8 +29,9 @@ from .. import (
     partitioning,
     sync,
 )
+from .._utils import string_tuple_or_none, tuple_or_none
 from ..collection.abc import WritableCollection, warn_missing_partitions
-from ..collection.detail import infer_variables, tuple_or_none, wrap_update
+from ..collection.detail import infer_variables, wrap_update
 from ..convenience import collection as convenience
 from ..partitions import PartitionIndex
 from .detail import (
@@ -45,6 +46,7 @@ from .detail import (
     _held_one_dataset,
     _load_dataset,
     _load_dataset_with_overlap,
+    _load_one_dataset,
     _repair_partition,
     _serialize_filters,
     _sync,
@@ -336,17 +338,19 @@ class View(WritableCollection):
         filters: collection.PartitionFilter = None,
         indexer: collection.Indexer | None = None,
         selected_partitions: Iterable[str] | None = None,
+        relative: bool = False,
     ) -> Iterator[str]:
         """Iterate over the partitions of the view.
 
         Args:
             filters: Filters selecting reference partitions.
             indexer: The indexer to apply.
-            selected_partitions: The paths of the partitions to select, relative
-                to the view.
+            selected_partitions: Partition paths relative to the view.
+            relative: If ``True``, return paths relative to the view.
+                Defaults to ``False`` (paths include the view directory).
 
         Returns:
-            The absolute paths of the selected view partitions.
+            The paths of the selected view partitions.
         """
         held: frozenset[str] = self._held_partitions()
         listed = tuple(
@@ -358,8 +362,8 @@ class View(WritableCollection):
             missing = [item for item in listed if item not in held]
             if missing:
                 warn_missing_partitions(missing)
-        return (fs_utils.join_path(self.base_dir, item) for item in listed
-                if item in held)
+        return (item if relative else fs_utils.join_path(self.base_dir, item)
+                for item in listed if item in held)
 
     def add_variable(self,
                      variable: meta.VariableSchema | dataset.Variable,
@@ -514,6 +518,47 @@ class View(WritableCollection):
                                   stop_on_error=stop_on_error)
             self._undeclare_variable(variable)
 
+    def read_partition(
+        self,
+        path: str,
+        *,
+        selected_variables: Iterable[str] | None = None,
+        delayed: bool = False,
+    ) -> dataset.Dataset:
+        """Read a partition by its relative path.
+
+        Args:
+            path: Partition path relative to the view.
+            selected_variables: Names of the variables to load from the view
+                and its reference collection. If ``None``, load all variables.
+            delayed: Whether to return Dask-backed variables. Defaults to
+                ``False``, which loads values into NumPy arrays.
+
+        Returns:
+            Partition dataset with selected variables from the view and its
+            reference collection, including reference immutable variables.
+            Dataset attributes come from the reference collection; variable
+            attributes come from the corresponding schemas.
+
+        Raises:
+            ValueError: If the path is not a valid relative partition path.
+            zcollection.storage.AbsentPartition: If the partition is absent
+                from the view or its reference collection.
+            FileNotFoundError: If a required file is missing from an existing
+                partition.
+        """
+        scheme = self._parse_partition_path(path)
+        names = string_tuple_or_none(selected_variables)
+        ds, _ = _load_one_dataset(
+            (scheme, []),
+            base_dir=self.base_dir,
+            delayed=delayed,
+            fs=self.fs,
+            selected_variables=self.view_ref.metadata.select_variables(names),
+            view_ref=self.view_ref,
+            variables=self.metadata.select_variables(names))
+        return cast('dataset.Dataset', self._finish_read(ds, names, delayed))
+
     def load(
         self,
         *,
@@ -534,8 +579,8 @@ class View(WritableCollection):
                 documentation of the :meth:`Collection.partitions
                 <zcollection.collection.Collection.partitions>` method.
             indexer: The indexer to apply.
-            selected_variables: Input variables to load from the view and its
-                reference collection. If None, all variables are loaded.
+            selected_variables: Names of the variables to load from the view
+                and its reference collection. If ``None``, load all variables.
             selected_partitions: The paths of the partitions to select, relative
                 to the view.
             distributed: Whether to use Dask. Defaults to ``True``.
@@ -557,7 +602,7 @@ class View(WritableCollection):
         array: dataset.Dataset | None = None
         datasets: list[tuple[dataset.Dataset, str]]
         indexer = tuple_or_none(indexer)
-        selected_variables = tuple_or_none(selected_variables)
+        selected_variables = string_tuple_or_none(selected_variables)
         partitions = self.partitions(filters=filters,
                                      indexer=indexer,
                                      selected_partitions=selected_partitions)
@@ -619,18 +664,19 @@ class View(WritableCollection):
                               or selected_partitions is not None):
             return None
 
-        array = self.view_ref.merge_immutable(array, selected_variables,
-                                              delayed)
+        return self._finish_read(array, selected_variables, delayed)
 
-        if array is not None:
+    def _finish_read(self, ds: dataset.Dataset | None,
+                     selected_variables: Iterable[str] | None,
+                     delayed: bool) -> dataset.Dataset | None:
+        """Add immutable variables and set dataset and variable attributes."""
+        ds = self.view_ref.merge_immutable(ds, selected_variables, delayed)
+        if ds is not None:
             metadata: meta.DatasetSchema = copy.deepcopy(
                 self.view_ref.metadata)
             metadata.variables.update(self.metadata.variables.items())
-            array.fill_attrs(metadata)
-
-            return array
-
-        return array
+            ds.fill_attrs(metadata)
+        return ds
 
     def _select_update_partitions(
         self,
@@ -736,8 +782,9 @@ class View(WritableCollection):
         """Update variables stored in the view.
 
         Args:
-            func: The function to apply to calculate the new values for the
-                target variables.
+            func: Function applied to each selected partition. The axes of each
+                returned array must follow the dimension order of its target
+                variable.
             *args: The positional arguments to pass to the function.
             depth: The depth of the overlap between the partitions. Default is
                 0 (no overlap). If depth is greater than 0, the function is
@@ -750,8 +797,8 @@ class View(WritableCollection):
                 available selected partition, using the requested loading and
                 execution modes. This additional call uses that partition alone,
                 including when ``depth`` is greater than 0. Default is None.
-            selected_variables: Input variables to load from the view and its
-                reference collection. If None, all variables are loaded.
+            selected_variables: Names of the variables to load from the view
+                and its reference collection. If ``None``, load all variables.
             selected_partitions: The paths of the partitions to select, relative
                 to the view.
             filters: The expression used to filter the partitions to update.

@@ -431,7 +431,7 @@ def test_mapping_partition_info(mapping_target, method, depth):
     options = {} if depth is None else {'depth': depth}
     result = getattr(mapping_target, method)(callback,
                                              delayed=False,
-                                             selected_variables=('constant', ),
+                                             selected_variables='constant',
                                              **options).compute()
     indices = [slice(None)] * 3 if not depth else [
         slice(0, 2), slice(2, 4), slice(2, 4)

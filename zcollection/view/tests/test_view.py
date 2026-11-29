@@ -25,6 +25,7 @@ from ... import (
     dataset,
     meta,
     partitioning,
+    storage,
     store,
     variable,
     view,
@@ -140,6 +141,58 @@ def test_view_callbacks_with_distinct_filesystems(
                          delayed=False,
                          distributed=False)
     numpy.testing.assert_array_equal(loaded['derived'].values, expected)
+
+
+def test_read_partition(tmp_path) -> None:
+    """Read reference and view variables from a partition of the view."""
+    data = dataset.Dataset([
+        dataset.Array('key', numpy.array([1, 2, 2]), ('row', )),
+        dataset.Array('pixel', numpy.array([10, 20]), ('pixel', )),
+    ],
+                           attrs=(meta.Attribute('source', 'reference'), ))
+    source = str(tmp_path / 'reference')
+    reference = convenience.create_collection('key', data,
+                                              partitioning.Sequence(('key', )),
+                                              source)
+    reference.insert(data, distributed=False)
+    target = convenience.create_view(str(tmp_path / 'view'),
+                                     view.ViewReference(source),
+                                     filters='key == 2',
+                                     distributed=False)
+    quality = meta.VariableSchema('quality',
+                                  'int64',
+                                  dimensions=('row', ),
+                                  attrs=(meta.Attribute('units', '1'), ))
+    target.add_variable(quality, distributed=False)
+
+    def quality_values(zds, *args, **kwargs):
+        return {'quality': numpy.array([4, 5])}
+
+    target.update(quality_values, distributed=False)
+
+    path, = target.partitions(relative=True)
+    assert path == 'key=2'
+    assert tuple(target.partitions()) == (f'{target.base_dir}/{path}', )
+    result = target.read_partition(path)
+    assert not result.delayed
+    expected = data.to_xarray().isel(row=slice(1, 3))
+    expected['quality'] = ('row', [4, 5], {'units': '1'})
+    assert result.to_xarray().identical(expected)
+
+    lazy = target.read_partition('key=2',
+                                 selected_variables=iter(('pixel', 'quality')),
+                                 delayed=True)
+    assert lazy.delayed
+    assert lazy.to_xarray().identical(expected[['pixel', 'quality']])
+
+    with pytest.raises(storage.AbsentPartition):
+        target.read_partition('key=1', selected_variables='pixel')
+    with pytest.raises(ValueError, match='relative partition path'):
+        target.read_partition(f'{target.base_dir}/key=2')
+
+    reference.drop_partitions(selected_partitions=['key=2'], distributed=False)
+    with pytest.raises(storage.AbsentPartition):
+        target.read_partition('key=2', selected_variables='quality')
 
 
 def test_load_with_iterators(tmp_path) -> None:
@@ -278,7 +331,7 @@ def test_view(  # noqa: PLR0915
 
     # Loading a variable existing only in the view.
     zds = zview.load(delayed=delayed,
-                     selected_variables=('var3', ),
+                     selected_variables='var3',
                      distributed=distributed)
     assert zds is not None
     assert tuple(zds.variables) == ('var3', )

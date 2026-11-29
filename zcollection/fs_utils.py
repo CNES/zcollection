@@ -14,7 +14,6 @@ import posixpath
 import uuid
 
 import fsspec
-import fsspec.implementations.dirfs
 import fsspec.implementations.local
 
 if TYPE_CHECKING:
@@ -143,11 +142,14 @@ def replace_file(
 ) -> None:
     """Replace the contents of a file.
 
-    For local files, including those accessed through ``DirFileSystem``,
-    the new contents are written to a temporary file beside the target,
-    then atomically moved into place. If writing or replacement fails,
-    the original contents are preserved. Other file systems use
-    ``pipe_file``; their guarantees depend on the backend.
+    With ``LocalFileSystem``, write the new contents to a temporary file
+    in the same directory as the target, then replace the target
+    atomically. If writing or replacement fails, the original contents
+    are preserved.
+
+    Other file systems, including ``DirFileSystem``, write directly to
+    the target through ``pipe_file``. Replacement guarantees depend on
+    the backend.
 
     Args:
         fs: The file system containing the file.
@@ -155,24 +157,15 @@ def replace_file(
         data: The new contents.
     """
     content: bytes = data.encode() if isinstance(data, str) else data
-    backend_fs = fs
-    backend_path = path
-    while isinstance(backend_fs, fsspec.implementations.dirfs.DirFileSystem):
-        if backend_fs.path:
-            backend_path = join_path(backend_fs.path,
-                                     normalize_path(backend_fs, backend_path))
-        backend_fs = backend_fs.fs
-    if not isinstance(backend_fs,
-                      fsspec.implementations.local.LocalFileSystem):
+    if not isinstance(fs, fsspec.implementations.local.LocalFileSystem):
         fs.pipe_file(path, content)
         return
 
-    local_path = normalize_path(backend_fs, backend_path)
-    suffix = f'.{uuid.uuid4().hex}'
-    beside: str = path + suffix
+    local_path = normalize_path(fs, path)
+    beside = f'{local_path}.{uuid.uuid4().hex}'
     try:
         fs.pipe_file(beside, content)
-        os.replace(local_path + suffix, local_path)
+        os.replace(beside, local_path)
     except Exception:
         if fs.exists(beside):
             fs.rm(beside)

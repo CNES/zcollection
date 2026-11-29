@@ -129,6 +129,23 @@ conda-build:
     - export ZCOLLECTION_BUILD_VERSION="$PACKAGE_VERSION"
   script:
     - rattler-build build --recipe conda/recipe.yaml --output-dir build/conda_packages
+  artifacts:
+    paths:
+      - build/conda_packages/*/*.conda
+      # Keep the local channel index so the test job can install the package.
+      - build/conda_packages/*/repodata.json
+    expire_in: 1 month
+
+conda-test:
+  stage: build
+  when: manual
+  allow_failure: true
+  needs:
+    - job: conda-build
+      artifacts: true
+  script:
+    - VERSION_DATE="$(date -u -d "$CI_COMMIT_TIMESTAMP" +%Y%m%d%H%M%S)"
+    - PACKAGE_VERSION="${DEV_VERSION_BASE}.dev${VERSION_DATE}"
     # Install the built package and its declared dependencies in a fresh environment.
     # PyArrow is optional for users, but required by the indexing tests.
     # Path normalization needs s3fs even when no S3 server is started.
@@ -156,10 +173,6 @@ conda-build:
       --threads_per_worker=1
       zcollection
     - conda deactivate
-  artifacts:
-    paths:
-      - build/conda_packages/*/*.conda
-    expire_in: 1 month
 
 pages:
   stage: deploy

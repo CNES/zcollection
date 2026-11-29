@@ -2,7 +2,7 @@
 #
 # All rights reserved. Use of this source code is governed by a
 # BSD-style license that can be found in the LICENSE file.
-"""Tests of the execution of an operation, one task per partition."""
+"""Tests of partition execution with and without shared input tasks."""
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -124,6 +124,257 @@ def test_collect_reports_empty_result_as_completed(client) -> None:
     assert info.value.completed == ('p0', )
     assert tuple(info.value.failed) == ('p2', )
     assert info.value.not_attempted == ('p3', )
+
+
+def test_collect_processes_successful_results_in_the_caller(client) -> None:
+    """Process successful results in the caller and omit skipped results."""
+    values = {'a': None, 'b': execution.SKIPPED, 'c': 10, 'd': 20}
+    received = {}
+
+    def process(item, result):
+        received[item] = result
+        return execution.SKIPPED if item == 'c' else (item, result)
+
+    results = execution.collect(values.__getitem__,
+                                values,
+                                NAMES[:4],
+                                client=client,
+                                npartitions=2,
+                                stop_on_error=True,
+                                process_result=process)
+    assert received == {'a': None, 'c': 10, 'd': 20}
+    assert results == (('p0', ('a', None)), ('p3', ('d', 20)))
+
+
+@pytest.mark.parametrize('stop_on_error', [False, True])
+def test_collect_reports_task_and_result_errors(client, stop_on_error) -> None:
+    """Report errors from both partition tasks and result processing."""
+    values = {'a': 2, 'b': 0, 'd': 4}
+
+    def reciprocal(item, result):
+        return 1 / result
+
+    with pytest.raises(execution.PartitionErrors) as info:
+        execution.collect(values.__getitem__, ('a', 'b', 'c', 'd'),
+                          NAMES[:4],
+                          client=client,
+                          npartitions=1,
+                          stop_on_error=stop_on_error,
+                          process_result=reciprocal)
+
+    error = info.value
+    assert 'ZeroDivisionError' in error.failed['p1']
+    if stop_on_error and client is None:
+        assert error.completed == ('p0', )
+        assert tuple(error.failed) == ('p1', )
+        assert error.not_attempted == ('p2', 'p3')
+    else:
+        # With Dask, item c is submitted before item b's result is processed.
+        assert 'KeyError' in error.failed['p2']
+        assert tuple(error.failed) == ('p1', 'p2')
+        assert error.completed == (('p0', ) if stop_on_error else ('p0', 'p3'))
+        assert error.not_attempted == (('p3', ) if stop_on_error else ())
+
+
+def test_run_with_dependencies_reuses_an_input(client, tmp_path) -> None:
+    """Reuse the result of one input task in two terminal tasks."""
+    track = str(tmp_path)
+
+    def prepare():
+        record(10, track=track)
+        return 10
+
+    def build_inputs(submit):
+        shared = submit(prepare)
+        yield shared, 1
+        yield shared, 2
+
+    def write(shared, offset):
+        record(shared + offset, track=track)
+        return {}
+
+    assert execution.run_with_dependencies(write,
+                                           build_inputs,
+                                           NAMES[:2],
+                                           client=client,
+                                           npartitions=1,
+                                           stop_on_error=True) == NAMES[:2]
+    assert items(tmp_path) == [10, 11, 12]
+
+
+def test_run_with_dependencies_input_submit_is_positional(client) -> None:
+    """Reject keyword arguments in input task submissions in both modes."""
+
+    def build_inputs(submit):
+        yield (submit(dict, scale=2), )
+
+    with pytest.raises(TypeError, match="unexpected keyword argument 'scale'"):
+        execution.run_with_dependencies(dict,
+                                        build_inputs,
+                                        NAMES[:1],
+                                        client=client,
+                                        npartitions=1,
+                                        stop_on_error=True)
+
+
+def test_run_with_dependencies_rejects_incomplete_inputs(client) -> None:
+    """Reject too few argument tuples from the input builder."""
+
+    def build_inputs(_submit):
+        yield ({}, )
+
+    with pytest.raises(ValueError, match='arguments for 1 of 3 partitions'):
+        execution.run_with_dependencies(dict,
+                                        build_inputs,
+                                        NAMES[:3],
+                                        client=client,
+                                        npartitions=1,
+                                        stop_on_error=True)
+
+
+def test_run_with_dependencies_rejects_extra_inputs(client, tmp_path) -> None:
+    """Reject extra argument tuples before executing their terminal tasks."""
+    track = str(tmp_path)
+
+    def build_inputs(_submit):
+        yield (0, )
+        yield (1, )
+
+    def write(item):
+        record(item, track=track)
+        return {}
+
+    with pytest.raises(ValueError, match='more tuples than partition names'):
+        execution.run_with_dependencies(write,
+                                        build_inputs,
+                                        NAMES[:1],
+                                        client=client,
+                                        npartitions=1,
+                                        stop_on_error=True)
+
+    assert items(tmp_path) == [0]
+
+
+@pytest.mark.parametrize('stop_on_error', [True, False])
+def test_run_with_dependencies_reports_invalid_result(client,
+                                                      stop_on_error) -> None:
+    """Treat invalid terminal task results as failures for ``stop_on_error``."""
+
+    def build_inputs(_submit):
+        yield ({}, )
+        yield (None, )
+        yield ({}, )
+
+    def write(result):
+        return result
+
+    with pytest.raises(execution.PartitionErrors,
+                       match='got NoneType') as info:
+        execution.run_with_dependencies(write,
+                                        build_inputs,
+                                        NAMES[:3],
+                                        client=client,
+                                        npartitions=1,
+                                        stop_on_error=stop_on_error)
+
+    assert info.value.completed == (('p0', ) if stop_on_error else
+                                    ('p0', 'p2'))
+    assert tuple(info.value.failed) == ('p1', )
+    assert info.value.not_attempted == (('p2', ) if stop_on_error else ())
+
+
+@pytest.mark.parametrize(('stop_on_error', 'completed', 'not_attempted'), [
+    (True, ('p0', ), ('p3', )),
+    (False, ('p0', 'p3'), ()),
+])
+def test_run_with_dependencies_reports_shared_failure(client, stop_on_error,
+                                                      completed,
+                                                      not_attempted) -> None:
+    """Report shared failures even for partitions not yet processed."""
+    failure = 'shared input failed'
+
+    def build_inputs(submit):
+        yield ({}, )
+        shared = submit(dict, {'p2': failure, 'p1': failure})
+        yield (shared, )
+        yield (shared, )
+        yield ({}, )
+
+    with pytest.raises(execution.PartitionErrors, match=failure) as info:
+        execution.run_with_dependencies(dict,
+                                        build_inputs,
+                                        NAMES[:4],
+                                        client=client,
+                                        npartitions=1,
+                                        stop_on_error=stop_on_error)
+
+    assert info.value.completed == completed
+    assert tuple(info.value.failed.items()) == (
+        ('p1', failure),
+        ('p2', failure),
+    )
+    assert info.value.not_attempted == not_attempted
+
+
+def test_run_with_dependencies_reports_unknown_partition(client) -> None:
+    """Report failures for unknown partitions under the reporting task."""
+    path = '/collection/p1'
+    failure = 'could not read partition'
+
+    def build_inputs(_submit):
+        yield ({}, )
+        yield ({path: failure}, )
+        yield ({}, )
+
+    with pytest.raises(execution.PartitionErrors,
+                       match='Unknown partition') as info:
+        execution.run_with_dependencies(dict,
+                                        build_inputs,
+                                        NAMES[:3],
+                                        client=client,
+                                        npartitions=1,
+                                        stop_on_error=True)
+
+    assert info.value.completed == ('p0', )
+    assert info.value.failed == {
+        'p1': f'Unknown partition {path!r} in the error report:\n{failure}'
+    }
+    assert info.value.not_attempted == ('p2', )
+
+
+@pytest.mark.parametrize('failed_first', [False, True])
+def test_dependency_outcomes_preserve_confirmed_write(failed_first) -> None:
+    """Report dependency failures without overriding confirmed writes."""
+    failure = 'could not read partition'
+    results = [(0, {}), (1, {'p0': failure})]
+    if failed_first:
+        results.reverse()
+    names = NAMES[:3]
+
+    outcomes = execution._dependency_outcomes(dict(results), names)
+    with pytest.raises(execution.PartitionErrors, match=failure) as info:
+        execution._checked_results(outcomes, names)
+
+    assert info.value.completed == ('p0', )
+    assert info.value.failed == {'p1': f"Dependency 'p0' failed:\n{failure}"}
+    assert info.value.not_attempted == ('p2', )
+
+
+def test_dependency_outcomes_report_blocked_operation_and_dependency() -> None:
+    """Report both the failed dependency and the operation it blocked."""
+    failure = 'could not read partition'
+    names = NAMES[:3]
+
+    outcomes = execution._dependency_outcomes({0: {'p1': failure}}, names)
+    with pytest.raises(execution.PartitionErrors, match=failure) as info:
+        execution._checked_results(outcomes, names)
+
+    assert info.value.completed == ()
+    assert info.value.failed == {
+        'p0': f"Dependency 'p1' failed:\n{failure}",
+        'p1': failure,
+    }
+    assert info.value.not_attempted == ('p2', )
 
 
 @pytest.mark.parametrize(
@@ -252,6 +503,43 @@ def test_interruption(
             assert items(tmp_path) == [0]
         else:
             assert items(tmp_path) == [0, 1, 2, 3]
+    finally:
+        release.touch()
+
+
+def test_run_with_dependencies_waits_for_input_on_interruption(
+        dask_client,  # noqa: F811
+        tmp_path,
+        monkeypatch) -> None:
+    """Wait for inputs when interrupted before terminal task submission."""
+    release = tmp_path.parent / f'{tmp_path.name}.release'
+    wait = dask.distributed.wait
+    prepare = functools.partial(record_on_release,
+                                track=str(tmp_path),
+                                release=str(release))
+    preparations = []
+    waited_for = []
+
+    def build_inputs(submit):
+        preparations.append(submit(prepare, 1))
+        raise KeyboardInterrupt
+
+    def release_and_wait(futures):
+        waited_for.extend(futures)
+        release.touch()
+        return wait(futures)
+
+    monkeypatch.setattr(execution.distributed, 'wait', release_and_wait)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            execution.run_with_dependencies(dict,
+                                            build_inputs,
+                                            NAMES[:1],
+                                            client=dask_client,
+                                            npartitions=1,
+                                            stop_on_error=True)
+        assert waited_for == preparations
+        assert items(tmp_path) == [1]
     finally:
         release.touch()
 

@@ -283,6 +283,46 @@ def test_update_zarr_array(
     assert zarray.nchunks == chunks_number
 
 
+@pytest.mark.parametrize(('zarr_format', 'attributes', 'expected_fill'), [
+    (3, {}, None),
+    (3, {
+        storage.FILL_VALUE: -1234
+    }, -1234),
+    (2, {}, -99),
+])
+def test_update_zarr_array_uses_logical_fill_value(
+    local_fs,  # noqa: F811
+    zarr_format,
+    attributes,
+    expected_fill,
+) -> None:
+    """Write masked elements using the same fill value as reads.
+
+    Reject masked writes if no fill value is defined for masking.
+    """
+    path = str(local_fs.root.joinpath('var'))
+    target = zarr.create_array(store=zarr.storage.LocalStore(path),
+                               data=numpy.array([5, 6, 7]),
+                               zarr_format=zarr_format,
+                               fill_value=-99,
+                               attributes=attributes)
+    selection = (numpy.array([0, 2]), )
+    values = numpy.ma.array([1, 2], mask=[False, True], dtype='int8')
+
+    if expected_fill is None:
+        with pytest.raises(ValueError, match=r'var.*fill value'):
+            storage.update_zarr_array(path,
+                                      values,
+                                      local_fs.fs,
+                                      selection=selection)
+        numpy.testing.assert_array_equal(target[:], [5, 6, 7])
+        values.mask = False
+        expected_fill = 2
+
+    storage.update_zarr_array(path, values, local_fs.fs, selection=selection)
+    numpy.testing.assert_array_equal(target[:], [1, 6, expected_fill])
+
+
 def test_del_zarr_array(
         local_fs,  # noqa: F811
 ) -> None:
@@ -451,6 +491,10 @@ def test_a_group_reads_its_variables_in_order(
     zds = storage.open_zarr_group(str(local_fs.root), local_fs.fs)
 
     assert tuple(zds.variables) == ('alpha', 'mu', 'zeta')
+    selected = storage.read_partition(str(local_fs.root),
+                                      local_fs.fs,
+                                      selected_variables='alpha')
+    assert tuple(selected.variables) == ('alpha', )
 
 
 def test_a_failed_write_names_the_variable(

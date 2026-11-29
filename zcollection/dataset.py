@@ -25,6 +25,7 @@ import xarray
 import xarray.conventions
 
 from . import meta, representation
+from ._utils import string_tuple_or_none
 from .compressed_array import CompressedArray
 from .meta import BLOCK_SIZE_LIMIT, Attribute, Dimension, DimensionType
 from .variable import Array, DelayedArray, Variable
@@ -791,14 +792,14 @@ def get_dataset_variable_properties(
 
     Args:
         metadata: The dataset schema.
-        selected_variables: The variables to include. If ``None``, all
-            variables are included.
+        selected_variables: Names of the variables to include. If ``None``,
+            include all variables.
 
     Returns:
         The variables with empty arrays and the properties from the schema.
     """
-    selected = (None
-                if selected_variables is None else set(selected_variables))
+    names = string_tuple_or_none(selected_variables)
+    selected = None if names is None else set(names)
     return tuple(
         Array(v.name,
               numpy.ndarray((0, ) * len(v.dimensions), v.dtype),

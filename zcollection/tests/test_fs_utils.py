@@ -300,16 +300,12 @@ def test_remove_tree_raises_if_the_directory_still_exists(
         fs_utils.remove_tree(fs, str(tmp_path))
 
 
-@pytest.mark.parametrize('wrapped', [False, True])
 @pytest.mark.parametrize('failure', ['write', 'replace'])
-def test_replace_file_leaves_no_half_of_itself(tmp_path, monkeypatch, wrapped,
-                                               failure) -> None:
+def test_replace_file_preserves_local_file_on_failure(tmp_path, monkeypatch,
+                                                      failure) -> None:
     """An interrupted write or replacement preserves the previous content."""
     fs = fsspec.filesystem('file')
     path = str(tmp_path / 'config.json')
-    if wrapped:
-        fs = fsspec.filesystem('dir', path=str(tmp_path), fs=fs)
-        path = 'config.json'
     fs_utils.replace_file(fs, path, 'first')
     fs_utils.replace_file(fs, path, 'second')
     assert fs.cat_file(path) == b'second'
@@ -334,6 +330,16 @@ def test_replace_file_leaves_no_half_of_itself(tmp_path, monkeypatch, wrapped,
 
     assert fs.cat_file(path) == b'second'
     assert sorted(item.name for item in tmp_path.iterdir()) == ['config.json']
+
+
+def test_replace_file_in_directory_filesystem(tmp_path) -> None:
+    """Replace a file using a path relative to a directory file system."""
+    fs = fsspec.filesystem('dir',
+                           path=str(tmp_path),
+                           fs=fsspec.filesystem('file'))
+    fs_utils.replace_file(fs, 'config.json', 'first')
+    fs_utils.replace_file(fs, 'config.json', b'second')
+    assert (tmp_path / 'config.json').read_bytes() == b'second'
 
 
 def test_replace_file_writes_an_object_store_in_one_request(tmp_path) -> None:

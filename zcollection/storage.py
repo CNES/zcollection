@@ -22,8 +22,9 @@ import numcodecs.blosc
 import numpy
 
 from . import dataset, meta, serialization, store, sync
+from ._utils import string_tuple_or_none
 from .fs_utils import join_path
-from .variable.abc import FILL_VALUE
+from .variable.abc import FILL_VALUE, read_fill_value
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
@@ -398,7 +399,8 @@ def read_partition(
         dirname: The partition path.
         fs: The file system containing the partition.
         delayed: Whether to load the data lazily.
-        selected_variables: Variables to include. If ``None``, include all.
+        selected_variables: A variable name or an iterable of names.
+            If ``None``, include all variables.
 
     Returns:
         The partition dataset.
@@ -472,8 +474,8 @@ def open_zarr_group(
         dirname: The partition directory.
         fs: The file system containing the partition.
         delayed: Whether to load variables lazily. Defaults to ``True``.
-        selected_variables: Variables to include, or ``None`` for all.
-            Defaults to ``None``.
+        selected_variables: A variable name or an iterable of names.
+            If ``None``, include all variables. Unknown names are ignored.
 
     Returns:
         The dataset with the selected variables and group attributes.
@@ -481,15 +483,16 @@ def open_zarr_group(
     """
     _LOGGER.debug('Opening Zarr group %r', dirname)
     group = store.open_group(fs, dirname)
-    # Ignore unknown variables to retain.
-    selected_variables = set(selected_variables) & set(
-        group) if selected_variables is not None else set(group)
+    selected = set(group)
+    names = string_tuple_or_none(selected_variables)
+    if names is not None:
+        selected.intersection_update(names)
 
     variables = [
         open_zarr_array(
             group[name],  # type: ignore[arg-type]
             name,
-            delayed=delayed) for name in sorted(selected_variables)
+            delayed=delayed) for name in sorted(selected)
     ]
 
     return dataset.Dataset(
@@ -538,8 +541,12 @@ def update_zarr_array(
             per dimension. Defaults to the whole array.
 
     Notes:
-        A Dask array is computed before it is written. When the Zarr array
-        has a fill value, it replaces the masked values of a masked array.
+        Dask arrays are computed before writing. Masked elements are
+        replaced with the same fill value used when reading the variable.
+
+    Raises:
+        ValueError: If the input contains masked elements and the target
+            has no fill value for missing data.
     """
     _LOGGER.debug('Updating Zarr array %r', dirname)
     target: zarr.Array = store.open_array(fs, dirname, mode='r+')
@@ -547,9 +554,25 @@ def update_zarr_array(
     if isinstance(array, dask.array.core.Array):
         array = array.compute()
 
-    if isinstance(array,
-                  numpy.ma.MaskedArray) and target.fill_value is not None:
-        array = array.filled(target.fill_value)
+    if isinstance(array, numpy.ma.MaskedArray):
+        fill_value = read_fill_value(target)
+        mask = numpy.ma.getmask(array)
+        if fill_value is None:
+            # A structured mask stores one boolean per field.
+            if mask.dtype.fields is not None:
+                mask = mask.ravel().view(numpy.bool_)
+            if mask.any():
+                raise ValueError(f'Cannot write masked values to {dirname!r} '
+                                 'without a declared fill value')
+            array = array.data
+        elif array.dtype != target.dtype and mask.dtype.fields is None:
+            # Keep the fill value in the target dtype and cast only valid data.
+            data = numpy.full(array.shape, fill_value, dtype=target.dtype)
+            numpy.copyto(data, array.data, where=~mask, casting='unsafe')
+            array = data
+        else:
+            array = numpy.ma.filled(array.astype(target.dtype, copy=False),
+                                    fill_value)
 
     if selection is None:
         target[:] = array

@@ -32,6 +32,9 @@ from .variable.delayed_array import ModifiedVariableError
 from .version import __version__
 from .view import View, ViewReference, ViewUpdateCallable
 
+# Register Dask size estimates at import time.
+from . import _dask_sizeof as _dask_sizeof  # isort: skip
+
 __all__ = (
     'AbsentPartition',
     'Array',

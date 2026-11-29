@@ -89,27 +89,41 @@ def concat(
         return self.duplicate(filler=filler)
 
 
-def read_attributes(array: Any) -> tuple[tuple[meta.Attribute, ...], Any]:
-    """Read the attributes and fill value of a Zarr array.
+def read_fill_value(array: Any) -> Any:
+    """Return the fill value used to mask missing data when reading a variable.
+
+    Decode the :data:`FILL_VALUE` attribute using the array's data type.
+    For Zarr 2 arrays without this attribute, use the array's fill value.
 
     Args:
-        array: The Zarr array.
+        array: Zarr array.
 
     Returns:
-        The variable attributes and its decoded fill value, or ``None`` if
-        none is defined. The :data:`FILL_VALUE` attribute stores the encoded
-        fill value, which is decoded using the array's data type. For Zarr 2
-        arrays without this attribute, the array's fill value is used.
+        Fill value, or ``None`` if no fill value is defined for masking.
+    """
+    if FILL_VALUE in array.attrs:
+        return serialization.decode_fill_value(array.attrs[FILL_VALUE],
+                                               array.dtype)
+    if array.metadata.zarr_format == ZARR_FORMAT_2:
+        return array.fill_value
+    return None
+
+
+def read_attributes(array: Any) -> tuple[tuple[meta.Attribute, ...], Any]:
+    """Read the variable attributes and decoded fill value of a Zarr array.
+
+    Args:
+        array: Zarr array.
+
+    Returns:
+        Pair of variable attributes and fill value. The attributes exclude
+        ``_ARRAY_DIMENSIONS`` and ``_FillValue``. The fill value is obtained
+        from :func:`read_fill_value` and is ``None`` if undefined.
     """
     attrs = tuple(
         meta.Attribute(name, value) for name, value in array.attrs.items()
         if name not in (DIMENSIONS, FILL_VALUE))
-    if FILL_VALUE in array.attrs:
-        return attrs, serialization.decode_fill_value(array.attrs[FILL_VALUE],
-                                                      array.dtype)
-    if array.metadata.zarr_format == ZARR_FORMAT_2:
-        return attrs, array.fill_value
-    return attrs, None
+    return attrs, read_fill_value(array)
 
 
 def read_dimensions(array: Any) -> tuple[str, ...]:

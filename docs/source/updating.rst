@@ -119,7 +119,7 @@ For example, update ``doubled`` with three times the value of
         return {'doubled': ds['signal'].values * 3}
 
     collection.update(triple, variables=('doubled', ),
-                      selected_variables=('signal', ),
+                      selected_variables='signal',
                       selected_partitions=['segment=2'], delayed=False,
                       distributed=False)
     show('doubled')

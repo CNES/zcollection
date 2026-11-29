@@ -8,7 +8,7 @@ Implementation details.
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any
 import dataclasses
 import sys
 import time
@@ -21,6 +21,7 @@ import dask.utils
 import numpy
 
 from .. import dataset, merging, meta, partitioning, store, sync
+from .._utils import string_tuple_or_none
 from ..execution import SKIPPED
 from ..fs_utils import join_path
 from ..storage import (
@@ -46,8 +47,6 @@ if TYPE_CHECKING:
         UpdateCallable,
         WrappedPartitionCallable,
     )
-
-_T = TypeVar('_T')
 
 #: Partition's type.
 PartitionSlice = tuple[tuple[str, ...], dict[str, slice]]
@@ -84,11 +83,6 @@ def _get_slices(variable: meta.VariableSchema, dim: str,
     return tuple(slices)
 
 
-def tuple_or_none(items: Iterable[_T] | None) -> tuple[_T, ...] | None:
-    """Materialize an iterable while preserving an unspecified selection."""
-    return None if items is None else tuple(items)
-
-
 def prepare_partition_operation(
     func: Callable,
     depth: int,
@@ -100,7 +94,7 @@ def prepare_partition_operation(
         raise TypeError('func must be a callable')
     if depth < 0:
         raise ValueError('Depth must be non-negative.')
-    return tuple_or_none(selected_variables)
+    return string_tuple_or_none(selected_variables)
 
 
 def _get_partition_info(

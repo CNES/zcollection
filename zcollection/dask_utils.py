@@ -8,8 +8,7 @@ Dask utilities
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
-import itertools
+from typing import TYPE_CHECKING
 import uuid
 
 from dask.delayed import Delayed as dask_Delayed
@@ -17,7 +16,7 @@ import dask.distributed
 import dask.highlevelgraph
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable
 
 
 def dask_workers(client: dask.distributed.Client,
@@ -57,37 +56,6 @@ def get_client() -> dask.distributed.Client:
             processes=False,
             direct_to_workers=True,
         )
-
-
-def split_sequence(sequence: Sequence[Any],
-                   sections: int | None = None) -> Iterator[Sequence[Any]]:
-    """Split a sequence into approximately equal sections.
-
-    Args:
-        sequence: The sequence to split.
-        sections: The desired number of sections. By default, create one
-            section per element.
-
-    Yields:
-        Each section of the sequence.
-
-    Raises:
-        ValueError: If ``sections`` is not positive.
-    """
-    sections = len(sequence) if sections is None else sections
-    if sections <= 0:
-        raise ValueError('The number of sections must be greater than zero.')
-    length: int = len(sequence)
-    sections = min(sections, length)
-
-    size: int
-    extras: int
-    size, extras = divmod(length, sections)
-
-    div = tuple(
-        itertools.accumulate([0] + extras * [size + 1] +
-                             (sections - extras) * [size]))
-    yield from (sequence[item:div[ix + 1]] for ix, item in enumerate(div[:-1]))
 
 
 def simple_delayed(name: str, func: Callable) -> dask_Delayed:

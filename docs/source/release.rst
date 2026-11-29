@@ -13,8 +13,15 @@ New features
   :py:meth:`.Collection.drop_partitions` also accepts it on collections.
   Paths matching the partitioning scheme but missing from storage are
   skipped and logged as warnings.
+* ``selected_variables`` now accepts a single variable name.
 * :py:meth:`.Collection.partition_path` returns the path of a partition,
   relative to the collection, from its key values.
+* :py:meth:`.Collection.read_partition` and :py:meth:`.View.read_partition`
+  read a partition by its relative path, including selected immutable
+  variables and dataset and variable attributes. On a view, the method reads
+  variables from both the view and its reference collection.
+* :py:meth:`.View.partitions` now accepts ``relative=True`` to list paths
+  for :py:meth:`.View.read_partition`.
 * :py:meth:`.Dataset.from_zarr` reads back a dataset written by
   :py:meth:`.Dataset.to_zarr`.
 * :py:meth:`.Collection.update_from` and :py:meth:`.View.update_from` update
@@ -160,6 +167,9 @@ Variables and datasets
 * Dimensions other than the partitioned dimension must declare a size.
 * Fill values must be compatible with the variable's data type and encoding.
   NaN and NaT fill values are now masked correctly.
+* Writing a masked value to a variable without a fill value raises
+  ``ValueError``. With ``update``, the partition fails and
+  :py:exc:`.PartitionErrors` reports the error.
 * Variables loaded from a collection have a deterministic order.
 * ``insert`` preserves the representation of its input dataset when passing
   it to the merge callable. Dask arrays remain lazy when inserting without

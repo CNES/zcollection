@@ -81,12 +81,15 @@ You can control which variables and partitions are passed to the function:
 If both ``filters`` and ``selected_partitions`` are provided, only
 partitions matching both selections are processed.
 
+To select a single variable, you can pass its name directly, for example
+``selected_variables='signal'``.
+
 For example, compute the mean using only ``signal`` and selecting
 segments 2 and 3:
 
 .. jupyter-execute::
 
-    bag = collection.map(mean, selected_variables=('signal', ),
+    bag = collection.map(mean, selected_variables='signal',
                          filters='segment >= 2', delayed=False)
     bag.compute(scheduler='synchronous')
 

@@ -825,7 +825,7 @@ def test_insert(  # noqa: PLR0915
                                        mode='r',
                                        filesystem=tested_fs.fs)
     zds = zcol.load(delayed=delayed,
-                    selected_variables=['var1'],
+                    selected_variables='var1',
                     distributed=distributed)
     assert zds is not None
     assert 'var1' in zds.variables
@@ -1364,7 +1364,7 @@ def test_variable_immutable(  # noqa: PLR0915
             data=numpy.arange(known_dimensions[dim] * 2, dtype='int16'),
         )
 
-    data = zcol.load(selected_variables=[new_arr.name],
+    data = zcol.load(selected_variables=new_arr.name,
                      delayed=False,
                      distributed=False)
 
@@ -1949,7 +1949,7 @@ def test_variables() -> None:
     assert variables[1].name == 'var1'
     assert variables[2].name == 'var2'
 
-    variables = zcol.variables(('time', ))
+    variables = zcol.variables('time')
     assert len(variables) == 1
     assert variables[0].name == 'time'
 
@@ -2568,6 +2568,28 @@ def test_load_a_selection_that_matches_no_partition(
     loaded = zcol.load()
     assert loaded is not None
     assert 'lon' in loaded.variables
+
+
+def test_read_partition(mutation_collection) -> None:
+    """Read a daily partition with its attributes and immutable variables."""
+    zcol = mutation_collection
+    path = zcol.partition_path((2000, 1, 2))
+    result = zcol.read_partition(path,
+                                 selected_variables=iter(('plain', 'pixel')))
+    assert not result.delayed
+    source = reference.make_dataset().to_xarray()
+    expected = source[['plain', 'pixel']].isel(num_lines=slice(4, 8))
+    assert result.to_xarray().identical(expected)
+
+    lazy = zcol.read_partition(path, selected_variables='plain', delayed=True)
+    assert lazy.delayed
+    assert lazy.to_xarray().identical(expected[['plain']])
+
+    with pytest.raises(storage.AbsentPartition):
+        zcol.read_partition(zcol.partition_path((2000, 1, 4)),
+                            selected_variables='pixel')
+    with pytest.raises(ValueError, match='relative partition path'):
+        zcol.read_partition(f'other_collection/{path}')
 
 
 def test_load_with_iterators(tmp_path) -> None:

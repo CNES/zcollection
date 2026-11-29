@@ -753,7 +753,9 @@ class Collection(ReadOnlyCollection, WritableCollection):
         """Compute and write variables in selected partitions.
 
         Args:
-            func: Function applied to each selected partition.
+            func: Function applied to each selected partition. The axes of each
+                returned array must follow the dimension order of its target
+                variable.
             *args: Positional arguments passed to the function.
             depth: Number of neighboring partitions to load on each side.
                 Defaults to 0. Neighbors are loaded even when excluded by
@@ -764,7 +766,8 @@ class Collection(ReadOnlyCollection, WritableCollection):
                 to infer the names, then discard that call's results.
                 This call uses the requested loading and execution modes,
                 but no overlap. Defaults to ``None``.
-            selected_variables: Variables to load. Defaults to all.
+            selected_variables: Names of the variables to load. If ``None``,
+                load all variables.
             selected_partitions: Partition paths relative to the collection.
             filters: Expression selecting partitions to update.
             trim: Whether to retain only the processed partition's values

@@ -174,7 +174,7 @@ def test_update_loads_bounded_window(update_target, depth, monkeypatch):
     monkeypatch.setattr(detail, name, observe)
     target.update(callback,
                   variables=[output],
-                  selected_variables=['source'],
+                  selected_variables='source',
                   delayed=False,
                   distributed=False,
                   depth=depth)

@@ -1,3 +1,7 @@
+# Copyright (c) 2026 CNES
+#
+# All rights reserved. Use of this source code is governed by a
+# BSD-style license that can be found in the LICENSE file.
 """
 Migration of a collection
 =========================
@@ -42,8 +46,8 @@ from .. import (
     sync,
     view,
 )
+from .._utils import tuple_or_none
 from ..collection import IMMUTABLE
-from ..collection.detail import tuple_or_none
 from ..convenience import open_collection
 from ..fs_utils import join_path
 from ..variable.abc import read_dimensions

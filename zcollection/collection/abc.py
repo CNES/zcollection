@@ -8,7 +8,15 @@ Base classes for collections.
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn, Optional
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    ClassVar,
+    Literal,
+    NoReturn,
+    Optional,
+    cast,
+)
 import abc
 from collections.abc import Callable, Iterable, Iterator, Sequence
 import contextlib
@@ -36,6 +44,7 @@ from .. import (
     store,
     sync,
 )
+from .._utils import string_tuple_or_none
 from ..partitions import PartitionIndex
 from ..variable.abc import not_equal
 from .detail import (
@@ -46,7 +55,6 @@ from .detail import (
     map_partitions,
     note_failed_removal,
     prepare_partition_operation,
-    tuple_or_none,
     update_partition_from,
     warn_empty_update,
 )
@@ -321,6 +329,7 @@ class BaseCollection(abc.ABC):
         filters: PartitionFilter = None,
         indexer: Indexer | None = None,
         selected_partitions: Iterable[str] | None = None,
+        relative: bool = False,
     ) -> Iterator[str]:
         """List the partition paths selected for this collection."""
         ...
@@ -350,6 +359,14 @@ class BaseCollection(abc.ABC):
         return pathlib.PurePosixPath(path).relative_to(
             self._partitions_dir).as_posix()
 
+    def _parse_partition_path(self, path: str) -> tuple[tuple[str, int], ...]:
+        """Parse and validate a relative partition path."""
+        scheme = self.partitioning.parse(path)
+        if self.partitioning.join(scheme, '/') != path:
+            raise ValueError(
+                f'Expected a relative partition path, got {path!r}')
+        return scheme
+
     def _overlap_pool(self, partitions: Iterable[str]) -> tuple[str, ...]:
         """Return the partitions among which the overlap windows are formed.
 
@@ -375,8 +392,8 @@ class BaseCollection(abc.ABC):
         """Return the variables of the collection.
 
         Args:
-            selected_variables: Variables to return. If ``None``, return all
-                variables.
+            selected_variables: Names of the variables to return. If ``None``,
+                return all variables.
 
         Returns:
             The collection variables.
@@ -445,8 +462,8 @@ class BaseCollection(abc.ABC):
                 or view.
             partition_size: The length of each bag partition.
             npartitions: The number of desired bag partitions.
-            selected_variables: Variables to load. If ``None``, load
-                all variables.
+            selected_variables: Names of the variables to load. If ``None``,
+                load all variables.
             **kwargs: The keyword arguments to pass to the function.
 
         Returns:
@@ -515,8 +532,8 @@ class BaseCollection(abc.ABC):
                 or view.
             partition_size: The length of each bag partition.
             npartitions: The number of desired bag partitions.
-            selected_variables: Variables to load. If ``None``, load
-                all variables.
+            selected_variables: Names of the variables to load. If ``None``,
+                load all variables.
             **kwargs: The keyword arguments to pass to the function.
 
         Returns:
@@ -1226,8 +1243,8 @@ class ReadOnlyCollection(BaseCollection):
                 a boolean.
             indexer: Indexer used to select partitions.
             selected_partitions: Partition paths relative to the collection.
-            relative: Whether to return relative paths. Defaults to
-                ``False`` (absolute paths).
+            relative: If ``True``, return paths relative to the collection.
+                Defaults to ``False`` (paths include the collection directory).
             lock: Whether to lock the collection while listing partitions.
 
         Returns:
@@ -1303,6 +1320,43 @@ class ReadOnlyCollection(BaseCollection):
 
         return load, load_overlap
 
+    def read_partition(
+        self,
+        path: str,
+        *,
+        selected_variables: Iterable[str] | None = None,
+        delayed: bool = False,
+    ) -> dataset.Dataset:
+        """Read a partition by its relative path.
+
+        Args:
+            path: Partition path relative to the collection.
+            selected_variables: Names of the variables to load. If ``None``,
+                load all variables.
+            delayed: Whether to return Dask-backed variables. Defaults to
+                ``False``, which loads values into NumPy arrays.
+
+        Returns:
+            Partition dataset with the selected immutable variables and
+            dataset and variable attributes from the collection schema.
+
+        Raises:
+            ValueError: If the path is not a valid relative partition path.
+            zcollection.storage.AbsentPartition: If the partition is absent.
+            FileNotFoundError: If a required file is missing from an existing
+                partition.
+        """
+        self._parse_partition_path(path)
+        names = string_tuple_or_none(selected_variables)
+        dirname = fs_utils.join_path(self.partition_properties.dir, path)
+        ds = storage.read_partition(dirname,
+                                    self.fs,
+                                    delayed=delayed,
+                                    selected_variables=names)
+        # Reading an existing partition returns a dataset even when no
+        # variables are selected.
+        return cast('dataset.Dataset', self._finish_read(ds, names, delayed))
+
     def load(
         self,
         *,
@@ -1322,8 +1376,8 @@ class ReadOnlyCollection(BaseCollection):
             filters: Predicate selecting partitions by key.
                 See :meth:`partitions`.
             indexer: The indexer to apply.
-            selected_variables: Variables to load. If ``None``, load
-                all variables.
+            selected_variables: Names of the variables to load. If ``None``,
+                load all variables.
             selected_partitions: Partition paths to select, relative to
                 the collection.
             distributed: Whether to use Dask. Defaults to ``True``.
@@ -1349,7 +1403,7 @@ class ReadOnlyCollection(BaseCollection):
         if delayed is None:
             delayed = distributed
 
-        selected_variables = tuple_or_none(selected_variables)
+        selected_variables = string_tuple_or_none(selected_variables)
         array: dataset.Dataset | None = None
 
         if indexer is None:
@@ -1379,12 +1433,16 @@ class ReadOnlyCollection(BaseCollection):
                               or selected_partitions is not None):
             return None
 
-        array = self.merge_immutable(array, selected_variables, delayed)
+        return self._finish_read(array, selected_variables, delayed)
 
-        if array is not None:
-            array.fill_attrs(self.metadata)
-
-        return array
+    def _finish_read(self, ds: dataset.Dataset | None,
+                     selected_variables: Iterable[str] | None,
+                     delayed: bool) -> dataset.Dataset | None:
+        """Add immutable variables and set dataset and variable attributes."""
+        ds = self.merge_immutable(ds, selected_variables, delayed)
+        if ds is not None:
+            ds.fill_attrs(self.metadata)
+        return ds
 
     def merge_immutable(self, ds: dataset.Dataset | None,
                         selected_variables: Iterable[str] | None,
@@ -1393,7 +1451,8 @@ class ReadOnlyCollection(BaseCollection):
 
         Args:
             ds: Dataset to extend with immutable variables.
-            selected_variables: Variables to read.
+            selected_variables: Names of the immutable variables to read.
+                If ``None``, read all immutable variables.
             delayed: Whether to load variables lazily.
 
         Returns:
@@ -1402,8 +1461,9 @@ class ReadOnlyCollection(BaseCollection):
         """
         var_im = self.immutable_variables
 
-        if selected_variables is not None:
-            var_im = var_im.intersection(selected_variables)
+        names = string_tuple_or_none(selected_variables)
+        if names is not None:
+            var_im = var_im.intersection(names)
 
         if not var_im:
             return ds
