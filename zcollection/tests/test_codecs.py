@@ -45,6 +45,34 @@ def test_a_registered_codec_is_translated(codec, expected) -> None:
 
 
 @pytest.mark.parametrize(('codec', 'expected'), [
+    (numcodecs.Blosc(cname='zstd',
+                     clevel=7,
+                     shuffle=numcodecs.Blosc.BITSHUFFLE,
+                     blocksize=256), {
+                         'cname': 'zstd',
+                         'clevel': 7,
+                         'shuffle': 'bitshuffle',
+                         'blocksize': 256,
+                     }),
+    (numcodecs.Zstd(level=3, checksum=True), {
+        'level': 3,
+        'checksum': True,
+    }),
+    (numcodecs.GZip(level=4), {
+        'level': 4,
+    }),
+])
+def test_a_registered_codec_keeps_its_options(codec, expected) -> None:
+    """The translation keeps every option of a registered codec."""
+    # A new numcodecs option must be added here and to the translation.
+    assert set(expected) == set(codec.get_config()) - {'id'}
+    translated, = codecs.translate(codec)
+    configuration = cast('dict[str, Any]',
+                         translated.to_dict()['configuration'])
+    assert {name: configuration[name] for name in expected} == expected
+
+
+@pytest.mark.parametrize(('codec', 'expected'), [
     (numcodecs.Delta(dtype='i8'), ['numcodecs.delta']),
     (numcodecs.Quantize(digits=3, dtype='f8'), ['numcodecs.quantize']),
     (numcodecs.PackBits(), ['numcodecs.packbits']),

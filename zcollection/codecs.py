@@ -56,7 +56,8 @@ def _blosc(config: dict[str, Any]) -> tuple[zarr.abc.codec.Codec, ...]:
 
 def _zstd(config: dict[str, Any]) -> tuple[zarr.abc.codec.Codec, ...]:
     """Translate a Zstd codec."""
-    return (zarr.codecs.ZstdCodec(level=config['level']), )
+    return (zarr.codecs.ZstdCodec(level=config['level'],
+                                  checksum=config.get('checksum', False)), )
 
 
 def _gzip(config: dict[str, Any]) -> tuple[zarr.abc.codec.Codec, ...]:
