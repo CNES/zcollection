@@ -547,7 +547,7 @@ class View(WritableCollection):
             FileNotFoundError: If a required file is missing from an existing
                 partition.
         """
-        scheme = self._parse_partition_path(path)
+        scheme = self.partitioning.parse_relative(path)
         names = string_tuple_or_none(selected_variables)
         ds, _ = _load_one_dataset(
             (scheme, []),

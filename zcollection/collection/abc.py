@@ -359,14 +359,6 @@ class BaseCollection(abc.ABC):
         return pathlib.PurePosixPath(path).relative_to(
             self._partitions_dir).as_posix()
 
-    def _parse_partition_path(self, path: str) -> tuple[tuple[str, int], ...]:
-        """Parse and validate a relative partition path."""
-        scheme = self.partitioning.parse(path)
-        if self.partitioning.join(scheme, '/') != path:
-            raise ValueError(
-                f'Expected a relative partition path, got {path!r}')
-        return scheme
-
     def _overlap_pool(self, partitions: Iterable[str]) -> tuple[str, ...]:
         """Return the partitions among which the overlap windows are formed.
 
@@ -1193,7 +1185,7 @@ class ReadOnlyCollection(BaseCollection):
         """
         # Parse partition keys before sorting them.
         partitions_scheme = sorted(
-            {self.partitioning.parse(item)
+            {self.partitioning.parse_relative(item)
              for item in partitions})
         paths = [
             self.fs.sep.join((self.partition_properties.dir,
@@ -1346,7 +1338,7 @@ class ReadOnlyCollection(BaseCollection):
             FileNotFoundError: If a required file is missing from an existing
                 partition.
         """
-        self._parse_partition_path(path)
+        self.partitioning.parse_relative(path)
         names = string_tuple_or_none(selected_variables)
         dirname = fs_utils.join_path(self.partition_properties.dir, path)
         ds = storage.read_partition(dirname,

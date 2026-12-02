@@ -990,6 +990,8 @@ def test_list_partitions(
 
     all_partitions = list(zcol.partitions())
     assert len(all_partitions) == 6
+    with pytest.raises(ValueError, match='relative partition path'):
+        list(zcol.partitions(selected_partitions=all_partitions[:1]))
 
     def full_path(partition):
         return zcol.fs.sep.join((zcol.partition_properties.dir, partition))

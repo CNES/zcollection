@@ -468,8 +468,8 @@ def test_update_rejects_unknown_outputs(update_target, infer):
 def test_update_invalidates_selected_paths(update_target, monkeypatch):
     """Both update methods invalidate the selected partition paths at the
     end."""
-    partitions = tuple(update_target.partitions())
-    selected = partitions[1:2]
+    selected = ['key=2']
+    storage_path, = update_target.partitions(selected_partitions=selected)
     invalidate = update_target.fs.invalidate_cache
     invalidated = []
     output = output_name(update_target)
@@ -487,7 +487,7 @@ def test_update_invalidates_selected_paths(update_target, monkeypatch):
                          selected_partitions=selected,
                          selected_variables=['source'],
                          distributed=False)
-    assert set(selected).issubset(invalidated)
+    assert storage_path in invalidated
 
 
 def test_update_rejects_negative_depth_before_callback(

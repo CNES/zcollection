@@ -365,6 +365,24 @@ class Partitioning(metaclass=abc.ABCMeta):
         groups: tuple[str, ...] = match.groups()
         return tuple(zip(groups[::2], map(int, groups[1::2]), strict=True))
 
+    def parse_relative(self, path: str) -> tuple[tuple[str, int], ...]:
+        """Parse a relative partition path in the format produced by ``join()``.
+
+        Args:
+            path: Partition path relative to the collection or view.
+
+        Returns:
+            The partition keys and their integer values.
+
+        Raises:
+            ValueError: If the path does not match the relative partition format.
+        """
+        scheme = self.parse(path)
+        if self.join(scheme, '/') != path:
+            raise ValueError(
+                f'Expected a relative partition path, got {path!r}')
+        return scheme
+
     @abc.abstractmethod
     def encode(
         self,
