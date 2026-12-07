@@ -24,7 +24,7 @@ Opening an older collection succeeds with a warning:
 
     import zcollection
 
-    collection = zcollection.open_collection("/data/mycollection")
+    collection = zcollection.open_collection('/data/mycollection')
 
 .. code-block:: text
 
@@ -62,8 +62,7 @@ To migrate a collection:
 
     from zcollection import migration
 
-    outcome = migration.migrate("/data/mycollection",
-                                "/data/mycollection.v3")
+    outcome = migration.migrate('/data/mycollection', '/data/mycollection.v3')
 
 The first call creates the target collection using the configuration
 of the source.
@@ -96,9 +95,9 @@ For example, to migrate a local collection to S3:
 
 .. code-block:: python
 
-    outcome = migration.migrate("/data/mycollection",
-                                "bucket/mycollection",
-                                target_filesystem="s3")
+    outcome = migration.migrate(
+        '/data/mycollection', 'bucket/mycollection', target_filesystem='s3'
+    )
 
 To display a progress bar while migrating, checking, or pruning partitions,
 see :doc:`progress`.
@@ -146,10 +145,11 @@ For example:
 
 .. code-block:: python
 
-    migration.migrate(source, target, filters="year == 2014 and month == 5")
-    migration.migrate(source, target, filters=lambda keys: keys["year"] < 2016)
-    migration.migrate(source, target,
-                      selected_partitions=["year=2014/month=05/day=24"])
+    migration.migrate(source, target, filters='year == 2014 and month == 5')
+    migration.migrate(source, target, filters=lambda keys: keys['year'] < 2016)
+    migration.migrate(
+        source, target, selected_partitions=['year=2014/month=05/day=24']
+    )
 
 Without either parameter, ``migrate`` processes every partition
 not already present and complete in the target.
@@ -187,7 +187,7 @@ key of the partitioning scheme.
 
 .. code-block:: python
 
-    print(migration.status("/data/mycollection", "/data/mycollection.v3"))
+    print(migration.status('/data/mycollection', '/data/mycollection.v3'))
 
 .. code-block:: text
 
@@ -232,9 +232,9 @@ For example, to verify the partitions of 2014:
 
 .. code-block:: python
 
-    outcome = migration.check("/data/mycollection",
-                              "/data/mycollection.v3",
-                              filters="year == 2014")
+    outcome = migration.check(
+        '/data/mycollection', '/data/mycollection.v3', filters='year == 2014'
+    )
 
     assert not outcome.failed
 
@@ -282,9 +282,9 @@ the source collection.
 
 .. code-block:: python
 
-    outcome = migration.prune("/data/mycollection",
-                              "/data/mycollection.v3",
-                              filters="year == 2014")
+    outcome = migration.prune(
+        '/data/mycollection', '/data/mycollection.v3', filters='year == 2014'
+    )
 
 ``prune`` only removes source partitions that are complete in the
 target.
@@ -388,9 +388,9 @@ new view to the migrated collection:
 
 .. code-block:: python
 
-    outcome = migration.migrate_view("/data/myview",
-                                     "/data/myview.v3",
-                                     reference="/data/mycollection.v3")
+    outcome = migration.migrate_view(
+        '/data/myview', '/data/myview.v3', reference='/data/mycollection.v3'
+    )
 
 The ``reference`` path is a path on the target's file system. If
 omitted, the migrated view retains the reference collection used by

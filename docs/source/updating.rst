@@ -24,30 +24,42 @@ and four samples.
 
     import fsspec
     import numpy
+
     import zcollection
     from zcollection import meta
 
     root = pathlib.Path(tempfile.mkdtemp())
     origin = numpy.datetime64('2026-01-01', 'D')
-    data = zcollection.Dataset([
-        zcollection.Array(
-            'time', origin + numpy.arange(9).astype('timedelta64[D]'),
-            ('sample', )),
-        zcollection.Array(
-            'segment', numpy.repeat([1, 2, 3], [3, 2, 4]), ('sample', )),
-        zcollection.Array(
-            'signal', numpy.arange(9, dtype='float64') ** 2, ('sample', )),
-    ], delayed=False)
+    data = zcollection.Dataset(
+        [
+            zcollection.Array(
+                'time',
+                origin + numpy.arange(9).astype('timedelta64[D]'),
+                ('sample',),
+            ),
+            zcollection.Array(
+                'segment', numpy.repeat([1, 2, 3], [3, 2, 4]), ('sample',)
+            ),
+            zcollection.Array(
+                'signal', numpy.arange(9, dtype='float64') ** 2, ('sample',)
+            ),
+        ],
+        delayed=False,
+    )
     collection = zcollection.create_collection(
-        'time', data, zcollection.partitioning.Sequence(('segment', )),
-        str(root / 'collection'))
+        'time',
+        data,
+        zcollection.partitioning.Sequence(('segment',)),
+        str(root / 'collection'),
+    )
     collection.insert(data, distributed=False)
+
 
     def show(name, target=None):
         """Return the values of a variable, rounded."""
-        loaded = (target or collection).load(selected_variables=(name, ),
-                                             delayed=False,
-                                             distributed=False)
+        loaded = (target or collection).load(
+            selected_variables=(name,), delayed=False, distributed=False
+        )
         return loaded[name].values.round(2).tolist()
 
 
@@ -69,14 +81,18 @@ values of ``signal``:
 .. jupyter-execute::
 
     collection.add_variable(
-        meta.VariableSchema('doubled', 'float64', dimensions=('sample', )),
-        distributed=False)
+        meta.VariableSchema('doubled', 'float64', dimensions=('sample',)),
+        distributed=False,
+    )
+
 
     def double(ds):
         return {'doubled': ds['signal'].values * 2}
 
-    collection.update(double, variables=('doubled', ), delayed=False,
-                      distributed=False)
+
+    collection.update(
+        double, variables=('doubled',), delayed=False, distributed=False
+    )
 
 ``update`` returns the paths of the partitions it has written.
 The new variable now contains the computed values:
@@ -120,10 +136,15 @@ For example, update ``doubled`` with three times the value of
     def triple(ds):
         return {'doubled': ds['signal'].values * 3}
 
-    collection.update(triple, variables=('doubled', ),
-                      selected_variables='signal',
-                      selected_partitions=['segment=2'], delayed=False,
-                      distributed=False)
+
+    collection.update(
+        triple,
+        variables=('doubled',),
+        selected_variables='signal',
+        selected_partitions=['segment=2'],
+        delayed=False,
+        distributed=False,
+    )
     show('doubled')
 
 The other partitions retain their previous values.
@@ -181,20 +202,27 @@ variable:
 .. jupyter-execute::
 
     collection.add_variable(
-        meta.VariableSchema('smoothed', 'float64', dimensions=('sample', )),
-        distributed=False)
+        meta.VariableSchema('smoothed', 'float64', dimensions=('sample',)),
+        distributed=False,
+    )
 
     kernel = numpy.full(3, 1 / 3)
 
+
     def smooth(ds):
         return {
-            'smoothed': numpy.convolve(ds['signal'].values, kernel,
-                                       mode='same')
+            'smoothed': numpy.convolve(ds['signal'].values, kernel, mode='same')
         }
 
-    collection.update(smooth, variables=('smoothed', ),
-                      selected_variables=('signal', ), depth=1,
-                      delayed=False, distributed=False)
+
+    collection.update(
+        smooth,
+        variables=('smoothed',),
+        selected_variables=('signal',),
+        depth=1,
+        delayed=False,
+        distributed=False,
+    )
     show('smoothed')
 
 Alternatively, set ``trim=False`` when the function already returns
@@ -229,13 +257,14 @@ in segment 2, matching rows by their ``time`` values:
 
 .. jupyter-execute::
 
-    corrections = zcollection.Dataset([
-        zcollection.Array('time', data['time'].values[3:5], ('sample', )),
-        zcollection.Array('segment', data['segment'].values[3:5],
-                          ('sample', )),
-        zcollection.Array('doubled', numpy.array([-1.0, -2.0]),
-                          ('sample', )),
-    ], delayed=False)
+    corrections = zcollection.Dataset(
+        [
+            zcollection.Array('time', data['time'].values[3:5], ('sample',)),
+            zcollection.Array('segment', data['segment'].values[3:5], ('sample',)),
+            zcollection.Array('doubled', numpy.array([-1.0, -2.0]), ('sample',)),
+        ],
+        delayed=False,
+    )
     collection.update_from(corrections, align_on='time', distributed=False)
 
 .. jupyter-execute::
@@ -269,15 +298,19 @@ the difference between each measurement and the mean of its partition:
     view = zcollection.create_view(
         str(root / 'view'),
         zcollection.ViewReference(str(root / 'collection'), fs),
-        filesystem=fs, distributed=False)
+        filesystem=fs,
+        distributed=False,
+    )
     view.add_variable(
-        meta.VariableSchema('centered', 'float64', dimensions=('sample', )),
-        distributed=False)
+        meta.VariableSchema('centered', 'float64', dimensions=('sample',)),
+        distributed=False,
+    )
+
 
     def center(ds):
         signal = ds['signal'].values
         return {'centered': signal - signal.mean()}
 
-    view.update(center, variables=('centered', ), delayed=False,
-                distributed=False)
+
+    view.update(center, variables=('centered',), delayed=False, distributed=False)
     show('centered', view)

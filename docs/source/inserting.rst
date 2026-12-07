@@ -15,27 +15,38 @@ Unless otherwise specified, operations run in the calling process with
     import tempfile
 
     import numpy
+
     import zcollection
 
     root = pathlib.Path(tempfile.mkdtemp())
     origin = numpy.datetime64('2026-01-01', 'h')
 
+
     def measures(first_hour, count, segment, value):
         """Return hourly measurements of one segment, all equal to value."""
         hours = first_hour + numpy.arange(count)
-        return zcollection.Dataset([
-            zcollection.Array('time', origin + hours.astype('timedelta64[h]'),
-                              ('sample', )),
-            zcollection.Array('segment', numpy.full(count, segment),
-                              ('sample', )),
-            zcollection.Array('signal', numpy.full(count, float(value)),
-                              ('sample', )),
-        ], delayed=False)
+        return zcollection.Dataset(
+            [
+                zcollection.Array(
+                    'time', origin + hours.astype('timedelta64[h]'), ('sample',)
+                ),
+                zcollection.Array(
+                    'segment', numpy.full(count, segment), ('sample',)
+                ),
+                zcollection.Array(
+                    'signal', numpy.full(count, float(value)), ('sample',)
+                ),
+            ],
+            delayed=False,
+        )
+
 
     collection = zcollection.create_collection(
-        'time', measures(0, 1, 1, 0),
-        zcollection.partitioning.Sequence(('segment', )),
-        str(root / 'collection'))
+        'time',
+        measures(0, 1, 1, 0),
+        zcollection.partitioning.Sequence(('segment',)),
+        str(root / 'collection'),
+    )
 
 
 Inserting a dataset
@@ -80,12 +91,17 @@ For example, insert four measurements for segment 1, covering hours
     second = measures(2, 4, 1, 2)
     collection.insert(second, distributed=False)
 
+
     def show(segment):
         """Return the hours and values stored in a segment."""
-        loaded = collection.load(selected_partitions=[f'segment={segment}'],
-                                 delayed=False, distributed=False)
+        loaded = collection.load(
+            selected_partitions=[f'segment={segment}'],
+            delayed=False,
+            distributed=False,
+        )
         hours = (loaded['time'].values - origin).astype(int)
         return list(zip(hours.tolist(), loaded['signal'].values.tolist()))
+
 
     show(1)
 
@@ -111,9 +127,11 @@ insert the second one using the merge function:
 .. jupyter-execute::
 
     collection.insert(first, distributed=False)
-    collection.insert(second,
-                      merge_callable=zcollection.merging.merge_time_series,
-                      distributed=False)
+    collection.insert(
+        second,
+        merge_callable=zcollection.merging.merge_time_series,
+        distributed=False,
+    )
     show(1)
 
 Segment 1 now retains hours 0 and 1 from the original data, while

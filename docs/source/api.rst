@@ -65,8 +65,22 @@ Merging datasets
    zcollection.merging.time_series
    zcollection.merging.period
 
-Indexing
+Indexers
 ========
+
+See :doc:`indexers` for usage.
+
+.. autosummary::
+   :toctree: _generated/
+
+   zcollection.indexers.Indexer
+   zcollection.indexers.VariableIndexer
+   zcollection.indexers.Fragments
+   zcollection.indexers.IndexSelection
+   zcollection.indexers.variable_fragments
+
+The previous ``zcollection.indexing`` API is deprecated but remains
+available:
 
 .. autosummary::
    :toctree: _generated/

@@ -8,7 +8,7 @@ dependencies:
   - fasteners
   - jupyter-sphinx
   - matplotlib-base
-  - pyarrow
+  - pyarrow>=21
   - pydata-sphinx-theme
   - pytest
   - requests

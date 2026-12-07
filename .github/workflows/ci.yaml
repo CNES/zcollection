@@ -40,7 +40,7 @@ jobs:
         if [[ ! -e zcollection/version.py ]]; then
           echo "__version__ = '$(git describe --tags --always)'" > zcollection/version.py
         fi
-        pytest -v -ra --processes
+        pytest -v -ra --processes --durations=30
 
   s3-fs:
     runs-on: ubuntu-26.04
@@ -101,4 +101,4 @@ jobs:
         if [[ ! -e zcollection/version.py ]]; then
           echo "__version__ = '$(git describe --tags --always)'" > zcollection/version.py
         fi
-        pytest -v -ra --processes
+        pytest -v -ra --processes --durations=30

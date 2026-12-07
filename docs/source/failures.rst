@@ -33,27 +33,40 @@ with a function that deliberately fails on segment 2.
     import tempfile
 
     import numpy
+
     import zcollection
     from zcollection import meta
 
     root = pathlib.Path(tempfile.mkdtemp())
     origin = numpy.datetime64('2026-01-01', 'D')
-    data = zcollection.Dataset([
-        zcollection.Array(
-            'time', origin + numpy.arange(9).astype('timedelta64[D]'),
-            ('sample', )),
-        zcollection.Array(
-            'segment', numpy.repeat([1, 2, 3], [3, 2, 4]), ('sample', )),
-        zcollection.Array(
-            'signal', numpy.arange(9, dtype='float64') ** 2, ('sample', )),
-    ], delayed=False)
+    data = zcollection.Dataset(
+        [
+            zcollection.Array(
+                'time',
+                origin + numpy.arange(9).astype('timedelta64[D]'),
+                ('sample',),
+            ),
+            zcollection.Array(
+                'segment', numpy.repeat([1, 2, 3], [3, 2, 4]), ('sample',)
+            ),
+            zcollection.Array(
+                'signal', numpy.arange(9, dtype='float64') ** 2, ('sample',)
+            ),
+        ],
+        delayed=False,
+    )
     collection = zcollection.create_collection(
-        'time', data, zcollection.partitioning.Sequence(('segment', )),
-        str(root / 'collection'))
+        'time',
+        data,
+        zcollection.partitioning.Sequence(('segment',)),
+        str(root / 'collection'),
+    )
     collection.insert(data, distributed=False)
     collection.add_variable(
-        meta.VariableSchema('doubled', 'float64', dimensions=('sample', )),
-        distributed=False)
+        meta.VariableSchema('doubled', 'float64', dimensions=('sample',)),
+        distributed=False,
+    )
+
 
     def double(ds):
         if ds['segment'].values[0] == 2:
@@ -74,8 +87,13 @@ and 3 are updated successfully. The operation then raises
 .. jupyter-execute::
 
     try:
-        collection.update(double, variables=('doubled', ), delayed=False,
-                          distributed=False, stop_on_error=False)
+        collection.update(
+            double,
+            variables=('doubled',),
+            delayed=False,
+            distributed=False,
+            stop_on_error=False,
+        )
     except zcollection.PartitionErrors as err:
         report = err
 
@@ -131,8 +149,9 @@ In this example, segment 2 fails, so segment 3 is never attempted:
 .. jupyter-execute::
 
     try:
-        collection.update(double, variables=('doubled', ), delayed=False,
-                          distributed=False)
+        collection.update(
+            double, variables=('doubled',), delayed=False, distributed=False
+        )
     except zcollection.PartitionErrors as err:
         report = err
 
@@ -167,10 +186,14 @@ For example, after fixing the function that failed on segment 2:
     def double(ds):
         return {'doubled': ds['signal'].values * 2}
 
-    collection.update(double, variables=('doubled', ), delayed=False,
-                      distributed=False,
-                      selected_partitions=[*report.failed,
-                                           *report.not_attempted])
+
+    collection.update(
+        double,
+        variables=('doubled',),
+        delayed=False,
+        distributed=False,
+        selected_partitions=[*report.failed, *report.not_attempted],
+    )
 
 A failed ``update`` or ``update_from`` can leave a partition partially
 updated. If an error occurs while writing its variables, those written
@@ -270,8 +293,9 @@ directly:
 .. jupyter-execute::
 
     try:
-        collection.update(double, variables=('doubled', ), npartitions=0,
-                          distributed=False)
+        collection.update(
+            double, variables=('doubled',), npartitions=0, distributed=False
+        )
     except ValueError as err:
         print(err)
 

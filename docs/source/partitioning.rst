@@ -30,10 +30,11 @@ resolution:
 
     instant = numpy.array(['2022-06-15T10:30:05'], dtype='datetime64[s]')
     zds = zcollection.Dataset(
-        variables=[zcollection.Array('time', instant, ('time', ))])
+        variables=[zcollection.Array('time', instant, ('time',))]
+    )
 
     for resolution in ('Y', 'M', 'D', 'h', 'm', 's'):
-        scheme = partitioning.Date(('time', ), resolution=resolution)
+        scheme = partitioning.Date(('time',), resolution=resolution)
         keys, _ = next(iter(scheme.split_dataset(zds, 'time')))
         print(resolution, '->', '/'.join(keys))
 
@@ -61,10 +62,12 @@ partition.
 
 .. jupyter-execute::
 
-    passes = zcollection.Dataset(variables=[
-        zcollection.Array('cycle', numpy.repeat([1, 2], 6), ('n', )),
-        zcollection.Array('pass', numpy.tile([1, 2, 3, 4, 5, 6], 2), ('n', )),
-    ])
+    passes = zcollection.Dataset(
+        variables=[
+            zcollection.Array('cycle', numpy.repeat([1, 2], 6), ('n',)),
+            zcollection.Array('pass', numpy.tile([1, 2, 3, 4, 5, 6], 2), ('n',)),
+        ]
+    )
 
     scheme = partitioning.Sequence(('cycle', 'pass'))
     keys = ['/'.join(item) for item, _ in scheme.split_dataset(passes, 'n')]
@@ -97,9 +100,9 @@ partitions:
 .. jupyter-execute::
 
     for start in (1, 0):
-        scheme = partitioning.GroupedSequence(('cycle', 'pass'),
-                                              size=3,
-                                              start=start)
+        scheme = partitioning.GroupedSequence(
+            ('cycle', 'pass'), size=3, start=start
+        )
         keys = [item for item, _ in scheme.split_dataset(passes, 'n')]
         bins = sorted({item[1] for item in keys})
         print(f'start={start}: {len(keys)} partitions, bins {bins}')

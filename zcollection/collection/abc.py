@@ -49,9 +49,9 @@ from ..partitions import PartitionIndex
 from ..variable.abc import not_equal
 from .detail import (
     PartitioningProperties,
-    _load_and_apply_indexer,
     _load_dataset,
     _load_dataset_with_overlap,
+    _load_partition_rows,
     map_partitions,
     note_failed_removal,
     prepare_partition_operation,
@@ -76,9 +76,8 @@ def warn_missing_partitions(paths: Iterable[str]) -> None:
     Args:
         paths: The paths excluded from the selection.
     """
-    _LOGGER.warning(
-        'The selected paths %s name no partition of the collection or the '
-        'view and are left out.', ', '.join(repr(path) for path in paths))
+    _LOGGER.warning('No partition matches the following paths: %s.',
+                    ', '.join(repr(path) for path in paths))
 
 
 #: Callable type for partition filters.
@@ -87,11 +86,11 @@ PartitionFilterCallback = Callable[[dict[str, int]], bool]
 #: Type accepted for partition filters.
 PartitionFilter = Optional[str | PartitionFilterCallback]
 
-#: Indexer type.
-Indexer = Iterable[tuple[tuple[tuple[str, int], ...], slice]]
+#: Iterable of (partition key, row slice) pairs.
+RowSelection = Iterable[tuple[tuple[tuple[str, int], ...], slice]]
 
-#: Type of indexer arguments.
-IndexerArgs = tuple[tuple[tuple[str, int], ...], list[slice]]
+#: A partition key and its row slices.
+PartitionSlices = tuple[tuple[tuple[str, int], ...], list[slice]]
 
 #: Name of the directory storing the immutable dataset.
 IMMUTABLE = '.immutable'
@@ -100,63 +99,63 @@ IMMUTABLE = '.immutable'
 _LOGGER = logging.getLogger(__name__)
 
 
-def list_partitions_from_indexer(
-    indexer: Indexer,
+def partition_paths_from_rows(
+    selected_rows: RowSelection,
     partition_handler: partitioning.Partitioning,
     base_dir: str,
     sep: str,
 ) -> Iterator[str]:
-    """List partitions selected by the indexer.
+    """Yield the distinct partition paths referenced by a row selection.
+
+    The paths are sorted by partition key. Their existence is not checked.
 
     Args:
-        indexer: The indexer.
-        partition_handler: The partitioning strategy.
-        base_dir: The base directory.
-        sep: The separator.
+        selected_rows: The partition keys and row slices to consider.
+        partition_handler: The partitioning scheme.
+        base_dir: The collection directory.
+        sep: The path separator.
 
-    Returns:
-        The selected partitions.
+    Yields:
+        The full path of each selected partition.
     """
-    keys = sorted({key for key, _ in indexer})
+    keys = sorted({key for key, _ in selected_rows})
     yield from (sep.join((base_dir, partition_handler.join(key, sep)))
                 for key in keys)
 
 
-def build_indexer_args(
+def group_slices_by_partition(
     collection: ReadOnlyCollection,
     filters: PartitionFilter,
-    indexer: Indexer,
+    selected_rows: RowSelection,
     *,
     partitions: Iterable[str] | None = None,
-) -> Iterator[IndexerArgs]:
-    """Prepare arguments for the indexer.
+) -> Iterator[PartitionSlices]:
+    """Group row slices by partition, retaining only the selected partitions.
 
     Args:
-        collection: The collection to index.
-        filters: The partition filters.
-        indexer: The indexer.
-        partitions: The partitions to index. If None, all the partitions
-            are indexed.
+        collection: The collection to read.
+        filters: Partition filters used when ``partitions`` is ``None``.
+        selected_rows: Partition keys and row slices.
+        partitions: Relative partition paths to retain. Defaults to the paths
+            matching the filters.
 
     Returns:
-        An iterator of indexer arguments.
+        An iterator of (partition key, list of row slices) pairs, ordered by
+        partition key. Slices within each partition retain their input order.
     """
-    # Map partitioning keys to the indexer.
-    indexers_map: dict[tuple[tuple[str, int], ...], list[slice]] = {}
-    _ = {
-        indexers_map.setdefault(  # type: ignore[func-returns-value]
-            partition_scheme, []).append(indexer)
-        for partition_scheme, indexer in indexer
-    }
+    slices_by_key: dict[tuple[tuple[str, int], ...], list[slice]] = {}
+    for key, span in selected_rows:
+        slices_by_key.setdefault(key, []).append(span)
     # Apply the partition filters.
-    partitions = partitions or collection.partitions(filters=filters)
-    selected_partitions = set(indexers_map) & {
+    if partitions is None:
+        partitions = collection.partitions(filters=filters, relative=True)
+    selected_partitions = set(slices_by_key) & {
         collection.partitioning.parse(item)
         for item in partitions
     }
 
-    # Retrieve the matching indexer for each partitioning scheme.
-    return ((item, indexers_map[item]) for item in sorted(selected_partitions))
+    return ((item, slices_by_key[item])
+            for item in sorted(selected_partitions))
 
 
 @storage.skip_absent_partition
@@ -327,11 +326,23 @@ class BaseCollection(abc.ABC):
         self,
         *,
         filters: PartitionFilter = None,
-        indexer: Indexer | None = None,
+        selected_rows: RowSelection | None = None,
         selected_partitions: Iterable[str] | None = None,
         relative: bool = False,
     ) -> Iterator[str]:
-        """List the partition paths selected for this collection."""
+        """List the partition paths selected for this collection.
+
+        Args:
+            filters: Expression or callable selecting partitions by their
+                keys.
+            selected_rows (:data:`.RowSelection`, optional):
+                Row selection identifying the partitions to list.
+            selected_partitions: Partition paths relative to the collection.
+            relative: If ``True``, return paths relative to the collection.
+
+        Returns:
+            The selected partition paths.
+        """
         ...
 
     @abc.abstractmethod
@@ -1221,7 +1232,7 @@ class ReadOnlyCollection(BaseCollection):
         self,
         *,
         filters: PartitionFilter = None,
-        indexer: Indexer | None = None,
+        selected_rows: RowSelection | None = None,
         selected_partitions: Iterable[str] | None = None,
         relative: bool = False,
         lock: bool = False,
@@ -1233,7 +1244,8 @@ class ReadOnlyCollection(BaseCollection):
                 keys. A string contains a Python expression using the
                 partition key names; a callable takes the keys and returns
                 a boolean.
-            indexer: Indexer used to select partitions.
+            selected_rows (:data:`.RowSelection`, optional):
+                Row selection identifying the partitions to list.
             selected_partitions: Partition paths relative to the collection.
             relative: If ``True``, return paths relative to the collection.
                 Defaults to ``False`` (paths include the collection directory).
@@ -1261,21 +1273,22 @@ class ReadOnlyCollection(BaseCollection):
 
         base_dir: str = self.partition_properties.dir
         sep: str = self.fs.sep
-        if selected_partitions is not None:
-            partitions = self._normalize_partitions(selected_partitions)
+        paths = string_tuple_or_none(selected_partitions)
+        if paths is not None:
+            partitions = self._normalize_partitions(paths)
         elif lock:
             with self.synchronizer:
                 partitions = self._indexed_partitions()
         else:
             partitions = self._indexed_partitions()
 
-        if indexer is not None:
-            # Retain partitions present in both lists.
-            partitions = list(partitions)
+        if selected_rows is not None:
+            available_paths = set(partitions)
             partitions = [
-                p for p in list_partitions_from_indexer(
-                    indexer, self.partitioning, self.partition_properties.dir,
-                    self.fs.sep) if p in partitions
+                path for path in partition_paths_from_rows(
+                    selected_rows, self.partitioning,
+                    self.partition_properties.dir, self.fs.sep)
+                if path in available_paths
             ]
 
         yield from (self._relative_path(item) if relative else item
@@ -1354,7 +1367,7 @@ class ReadOnlyCollection(BaseCollection):
         *,
         delayed: bool | None = None,
         filters: PartitionFilter = None,
-        indexer: Indexer | None = None,
+        selected_rows: RowSelection | None = None,
         selected_variables: Iterable[str] | None = None,
         selected_partitions: Iterable[str] | None = None,
         distributed: bool = True,
@@ -1367,7 +1380,8 @@ class ReadOnlyCollection(BaseCollection):
                 NumPy arrays if ``False``.
             filters: Predicate selecting partitions by key.
                 See :meth:`partitions`.
-            indexer: The indexer to apply.
+            selected_rows (:data:`.RowSelection`, optional):
+                Partition keys and row slices to load.
             selected_variables: Names of the variables to load. If ``None``,
                 load all variables.
             selected_partitions: Partition paths to select, relative to
@@ -1398,7 +1412,7 @@ class ReadOnlyCollection(BaseCollection):
         selected_variables = string_tuple_or_none(selected_variables)
         array: dataset.Dataset | None = None
 
-        if indexer is None:
+        if selected_rows is None:
             arrays = self._load_partitions(
                 delayed=delayed,
                 filters=filters,
@@ -1406,8 +1420,8 @@ class ReadOnlyCollection(BaseCollection):
                 selected_partitions=selected_partitions,
                 distributed=distributed)
         else:
-            arrays = self._load_partitions_indexer(
-                indexer=indexer,
+            arrays = self._load_selected_rows(
+                selected_rows=selected_rows,
                 delayed=delayed,
                 filters=filters,
                 selected_variables=selected_variables,
@@ -1421,7 +1435,7 @@ class ReadOnlyCollection(BaseCollection):
 
         # An explicit selection with no partition data returns None.
         # Without a selection, immutable variables can still be loaded alone.
-        if array is None and (filters is not None or indexer is not None
+        if array is None and (filters is not None or selected_rows is not None
                               or selected_partitions is not None):
             return None
 
@@ -1496,8 +1510,6 @@ class ReadOnlyCollection(BaseCollection):
             The partition datasets, or ``None`` if no selected partitions
             are available in storage.
         """
-        # No indexer, so the dataset is loaded directly for each
-        # selected partition.
         selected_partitions = tuple(
             self.partitions(filters=filters,
                             selected_partitions=selected_partitions))
@@ -1527,46 +1539,37 @@ class ReadOnlyCollection(BaseCollection):
 
         return arrays or None
 
-    def _load_partitions_indexer(
+    def _load_selected_rows(
         self,
         *,
-        indexer: Indexer,
+        selected_rows: RowSelection,
         delayed: bool = True,
         filters: PartitionFilter = None,
         selected_variables: Iterable[str] | None = None,
         selected_partitions: Iterable[str] | None = None,
         distributed: bool = True,
     ) -> list[dataset.Dataset] | None:
-        """Load selected partitions using an indexer.
+        """Load selected rows from the available partitions.
 
-        Args:
-            indexer: The indexer to apply.
-            delayed: Whether to load variables lazily.
-            filters: Predicate selecting partitions by key.
-                See :meth:`partitions`.
-            selected_variables: Variables to load. If ``None``, load
-                all variables.
-            selected_partitions: Partition paths to select, relative to
-                the collection.
-            distributed: Whether to use Dask. Defaults to ``True``.
-
-        Returns:
-            The partition datasets, or ``None`` if no selected partitions
-            are available in storage.
+        Apply the partition filters described in :meth:`partitions` and retain
+        only the requested rows and variables. Return the resulting datasets,
+        or ``None`` if no dataset is loaded.
         """
-        # Materialize the indexer results so they can be reused.
-        indexer = tuple(indexer)
+        # Listing partitions and grouping slices both consume the selection.
+        selected_rows = tuple(selected_rows)
 
-        # Build the indexer arguments.
         partitions = self.partitions(selected_partitions=selected_partitions,
                                      filters=filters,
-                                     indexer=indexer)
+                                     selected_rows=selected_rows,
+                                     relative=True)
         args = tuple(
-            build_indexer_args(self, filters, indexer, partitions=partitions))
+            group_slices_by_partition(self,
+                                      filters,
+                                      selected_rows,
+                                      partitions=partitions))
         if len(args) == 0:
             return None
 
-        # Load the selected partitions and apply the indexer.
         if distributed:
             client = dask_utils.get_client()
             bag = dask.bag.core.from_sequence(
@@ -1575,7 +1578,7 @@ class ReadOnlyCollection(BaseCollection):
             arrays = list(
                 itertools.chain.from_iterable(
                     bag.map(
-                        _load_and_apply_indexer,
+                        _load_partition_rows,
                         delayed=delayed,
                         fs=self.fs,
                         partition_handler=self.partitioning,
@@ -1585,7 +1588,7 @@ class ReadOnlyCollection(BaseCollection):
         else:
             arrays = list(
                 itertools.chain.from_iterable([
-                    _load_and_apply_indexer(
+                    _load_partition_rows(
                         a,
                         delayed=delayed,
                         fs=self.fs,

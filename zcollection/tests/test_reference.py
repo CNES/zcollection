@@ -115,6 +115,35 @@ def test_partition_filter_selects_one_day(written) -> None:
                                      reference.axis()[4:8])
 
 
+@pytest.mark.parametrize('delayed', [False, True])
+def test_fragmented_load_preserves_row_order(written, tmp_path, delayed):
+    """Collections and views retain the order and repetitions of row slices."""
+    view = zcollection.create_view(str(tmp_path / 'view'),
+                                   zcollection.view.ViewReference(
+                                       written.partition_properties.dir,
+                                       written.fs),
+                                   distributed=False)
+    selection = []
+    expected = []
+    source = reference.axis()
+    pattern = [slice(-1, None, -2), slice(1, 8), slice(4, 4)]
+    for day, count in [(1, 49), (2, 50)]:
+        key = (('year', 2000), ('month', 1), ('day', day))
+        rows = source[(day - 1) * 4:day * 4]
+        for i in range(count):
+            span = pattern[i % len(pattern)]
+            selection.append((key, span))
+            expected.extend(rows[span])
+
+    for target in (written, view):
+        result = target.load(selected_rows=selection,
+                             selected_variables=['time'],
+                             delayed=delayed,
+                             distributed=False)
+        assert result is not None
+        numpy.testing.assert_array_equal(result['time'].values, expected)
+
+
 def test_configuration_is_unchanged(written) -> None:
     """The collection configuration keeps the shape it is read with."""
     path = fs_utils.join_path(written.partition_properties.dir, written.CONFIG)

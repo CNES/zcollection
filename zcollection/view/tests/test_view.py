@@ -218,8 +218,8 @@ def test_load_with_iterators(tmp_path) -> None:
     zview.update(lambda ds: {'quality': ds['value'].values + 10},
                  distributed=False)
 
-    indexer = (((('key', key), ), slice(1, 3)) for key in (1, 2))
-    result = zview.load(indexer=indexer,
+    selected_rows = (((('key', key), ), slice(1, 3)) for key in (1, 2))
+    result = zview.load(selected_rows=selected_rows,
                         selected_variables=iter(('quality', 'pixel', 'value')),
                         selected_partitions=iter(('key=1', 'key=2')),
                         distributed=False)
@@ -240,10 +240,10 @@ def test_load_with_iterators(tmp_path) -> None:
         'filters': 'key > 99'
     },
     {
-        'indexer': []
+        'selected_rows': []
     },
 ],
-                         ids=['partitions', 'filter', 'indexer'])
+                         ids=['partitions', 'filter', 'selected_rows'])
 def test_view_empty_selection_matches_collection(tmp_path, selection):
     """An explicit empty selection returns None despite reference immutables."""
     data = dataset.Dataset([
@@ -418,10 +418,10 @@ def test_view(  # noqa: PLR0915
     assert zds is not None
     assert numpy.all(zds.variables['var3'].values == 5)
 
-    indexers = zview.map(lambda x: slice(  # type: ignore[arg-type]
+    selected_rows = zview.map(lambda x: slice(  # type: ignore[arg-type]
         0, x.dimensions['num_lines'])).compute()
     ds1 = zview.load(delayed=delayed,
-                     indexer=indexers,
+                     selected_rows=selected_rows,
                      distributed=distributed)
     assert ds1 is not None
 
@@ -433,7 +433,7 @@ def test_view(  # noqa: PLR0915
 
     # Exclude all partitions to test the empty-selection branch.
     ds1 = zview.load(delayed=delayed,
-                     indexer=indexers,
+                     selected_rows=selected_rows,
                      filters='day > 60',
                      distributed=distributed)
 

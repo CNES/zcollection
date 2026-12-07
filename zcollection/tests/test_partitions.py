@@ -307,17 +307,18 @@ def test_an_overlap_skips_the_vanished_neighbour_alone(
     assert len(mapped) == len(partitions) - 1
 
 
-def test_a_read_through_an_indexer_reads_nothing(
+def test_selected_rows_in_a_vanished_partition_load_nothing(
         local_fs,  # noqa: F811
 ) -> None:
-    """An indexer naming only a vanished partition reads nothing."""
+    """Loading rows only from a vanished partition returns ``None``."""
     zcol = create_test_collection(local_fs, distributed=False)
     vanished = tuple(zcol.partitions())[3]
     key = zcol.partitioning.parse(vanished)
     local_fs.fs.rm(vanished, recursive=True)
     local_fs.fs.invalidate_cache()
 
-    assert zcol.load(indexer=[(key, slice(0, 1))], distributed=False) is None
+    assert zcol.load(selected_rows=[(key, slice(0, 1))],
+                     distributed=False) is None
 
 
 @pytest.mark.parametrize('fs', ['local_fs', 's3_fs'])

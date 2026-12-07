@@ -704,6 +704,11 @@ def test_selected_partitions_migrates_only_the_partitions_it_names(
 
     assert outcome.done == (PARTITIONS[0], PARTITIONS[2])
     assert status(deprecated, target).missing == (PARTITIONS[1], )
+    remaining = migrate(deprecated,
+                        target,
+                        selected_partitions=PARTITIONS[1],
+                        distributed=False)
+    assert remaining.done == (PARTITIONS[1], )
 
 
 def test_a_status_on_an_empty_target_reports_every_partition_missing(

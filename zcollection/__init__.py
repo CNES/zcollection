@@ -11,7 +11,11 @@ Work with partitioned datasets stored as Zarr groups.
 from . import merging, migration, partitioning
 from ._progress import progress
 from .collection import Collection
-from .collection.abc import Indexer, PartitionFilter, PartitionFilterCallback
+from .collection.abc import (
+    PartitionFilter,
+    PartitionFilterCallback,
+    RowSelection,
+)
 from .collection.callable_objects import (
     MapCallable,
     PartitionCallable,
@@ -46,7 +50,6 @@ __all__ = (
     'DelayedArray',
     'Dimension',
     'Expression',
-    'Indexer',
     'MapCallable',
     'ModifiedVariableError',
     'PartitionCallable',
@@ -54,6 +57,7 @@ __all__ = (
     'PartitionFilter',
     'PartitionFilterCallback',
     'PartitionInfo',
+    'RowSelection',
     'UpdateCallable',
     'Variable',
     'VariableSchema',

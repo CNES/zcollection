@@ -46,7 +46,6 @@ from .. import (
     sync,
     view,
 )
-from .._utils import tuple_or_none
 from ..collection import IMMUTABLE
 from ..convenience import open_collection
 from ..fs_utils import join_path
@@ -901,7 +900,7 @@ def _selection(
     """
     partitions: set[str] = set(
         src.partitions(filters=filters,
-                       selected_partitions=tuple_or_none(selected_partitions),
+                       selected_partitions=selected_partitions,
                        relative=True))
     return tuple(sorted(partitions))
 

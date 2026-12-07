@@ -2,8 +2,8 @@ Displaying progress bars
 ========================
 
 Use :py:func:`zcollection.progress` to display progress bars when working
-with collections and views, including during migration. Wrap the calls in
-a ``with zcollection.progress():`` block to enable the display.
+with collections, views, and indexers, including during migration. Wrap
+the calls in a ``with zcollection.progress():`` block to enable the display.
 Each supported operation displays a separate bar. Progress bars work both
 with Dask and with ``distributed=False``.
 
@@ -32,19 +32,29 @@ will display a progress bar.
     import tempfile
 
     import numpy
+
     import zcollection
 
-    data = zcollection.Dataset([
-        zcollection.Array('segment', numpy.repeat(numpy.arange(1, 6), 4),
-                          ('sample', )),
-        zcollection.Array('signal', numpy.arange(20.0), ('sample', )),
-    ], delayed=False)
+    data = zcollection.Dataset(
+        [
+            zcollection.Array(
+                'segment', numpy.repeat(numpy.arange(1, 6), 4), ('sample',)
+            ),
+            zcollection.Array('signal', numpy.arange(20.0), ('sample',)),
+        ],
+        delayed=False,
+    )
     collection = zcollection.create_collection(
-        'segment', data, zcollection.partitioning.Sequence(('segment', )),
-        str(pathlib.Path(tempfile.mkdtemp()) / 'collection'))
+        'segment',
+        data,
+        zcollection.partitioning.Sequence(('segment',)),
+        str(pathlib.Path(tempfile.mkdtemp()) / 'collection'),
+    )
+
 
     def double(zds, *args, **kwargs):
         return {'signal': zds['signal'].values * 2}
+
 
     with zcollection.progress():
         collection.insert(data, distributed=False)
@@ -63,6 +73,7 @@ Progress bars are available for the following operations:
 - Views: ``create_view``, ``sync``, ``update``, ``update_from``,
   ``add_variable``, ``drop_variable``, ``is_synced``, and
   ``validate_partitions`` (including partition repair).
+- Indexers: ``update``.
 - Migration: ``migrate``, ``check``, ``prune``, ``migrate_view``,
   ``check_view``, and ``prune_view``.
 

@@ -376,15 +376,15 @@ class Indexer(abc.ABC):
         return self._table
 
     def _table_2_indexer(self, table: pyarrow.Table,
-                         only_partition_keys: bool) -> collection.Indexer:
-        """Convert a table to an indexer.
+                         only_partition_keys: bool) -> collection.RowSelection:
+        """Convert a table to a row selection.
 
         Args:
             table: The table to convert.
             only_partition_keys: If True, only the partition keys are kept.
 
         Returns:
-            The indexer.
+            Keys and row slices for the matching rows.
         """
         # Columns to keep. START and STOP are always dropped, as they're
         # exported within the slice.
@@ -429,7 +429,7 @@ class Indexer(abc.ABC):
         logical_op: str | None = None,
         mask: pyarrow.ChunkedArray | None = None,
         only_partition_keys: bool = True,
-    ) -> collection.Indexer:
+    ) -> collection.RowSelection:
         """Query the index for matching column values.
 
         Args:
@@ -441,7 +441,7 @@ class Indexer(abc.ABC):
             only_partition_keys: If True, only the partition keys are kept.
 
         Returns:
-            Indexer.
+            Keys and row slices for the matching rows.
         """
         if len(self._partition_keys) == 0:
             return ()

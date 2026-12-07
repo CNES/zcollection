@@ -24,27 +24,35 @@ the variables, their data types, dimensions, and how their values are stored.
     from zcollection import meta
 
     schema = meta.DatasetSchema(
-        dimensions=(meta.Dimension('num_lines', -1),
-                    meta.Dimension('num_pixels', 5)),
+        dimensions=(
+            meta.Dimension('num_lines', -1),
+            meta.Dimension('num_pixels', 5),
+        ),
         variables=(
-            meta.VariableSchema(name='time',
-                          dtype='datetime64[s]',
-                          dimensions=('num_lines', )),
-            meta.VariableSchema(name='lon',
-                          dtype='float32',
-                          dimensions=('num_pixels', ),
-                          attrs=(meta.Attribute('units', 'degrees_east'), )),
-            meta.VariableSchema(name='ssh',
-                          dtype='float32',
-                          dimensions=('num_lines', 'num_pixels'),
-                          fill_value=-32.0,
-                          filters=(numcodecs.FixedScaleOffset(offset=0,
-                                                              scale=1000,
-                                                              dtype='f4',
-                                                              astype='i2'), ),
-                          compressor=numcodecs.Blosc(cname='zstd', clevel=5),
-                          attrs=(meta.Attribute('units', 'm'), )),
-        ))
+            meta.VariableSchema(
+                name='time', dtype='datetime64[s]', dimensions=('num_lines',)
+            ),
+            meta.VariableSchema(
+                name='lon',
+                dtype='float32',
+                dimensions=('num_pixels',),
+                attrs=(meta.Attribute('units', 'degrees_east'),),
+            ),
+            meta.VariableSchema(
+                name='ssh',
+                dtype='float32',
+                dimensions=('num_lines', 'num_pixels'),
+                fill_value=-32.0,
+                filters=(
+                    numcodecs.FixedScaleOffset(
+                        offset=0, scale=1000, dtype='f4', astype='i2'
+                    ),
+                ),
+                compressor=numcodecs.Blosc(cname='zstd', clevel=5),
+                attrs=(meta.Attribute('units', 'm'),),
+            ),
+        ),
+    )
 
     sorted(schema.variables)
 
@@ -98,9 +106,10 @@ Here, the collection is partitioned by month using the ``time`` variable.
     collection = zcollection.Collection(
         'time',
         schema,
-        zcollection.partitioning.Date(('time', ), resolution='M'),
+        zcollection.partitioning.Date(('time',), resolution='M'),
         base_dir,
-        mode='w')
+        mode='w',
+    )
 
     list(collection.partitions(relative=True))
 
@@ -126,16 +135,22 @@ per day.
         time = numpy.arange(
             numpy.datetime64(start),
             numpy.datetime64(start) + numpy.timedelta64(days, 'D'),
-            numpy.timedelta64(1, 'D')).astype('datetime64[s]')
+            numpy.timedelta64(1, 'D'),
+        ).astype('datetime64[s]')
         height = numpy.linspace(-1.5, 1.5, days * 5).reshape(days, 5)
-        return zcollection.Dataset(variables=[
-            zcollection.Array('time', time, ('num_lines', )),
-            zcollection.Array('lon',
-                              numpy.linspace(-10, 10, 5).astype('float32'),
-                              ('num_pixels', )),
-            zcollection.Array('ssh', height.astype('float32'),
-                              ('num_lines', 'num_pixels')),
-        ])
+        return zcollection.Dataset(
+            variables=[
+                zcollection.Array('time', time, ('num_lines',)),
+                zcollection.Array(
+                    'lon',
+                    numpy.linspace(-10, 10, 5).astype('float32'),
+                    ('num_pixels',),
+                ),
+                zcollection.Array(
+                    'ssh', height.astype('float32'), ('num_lines', 'num_pixels')
+                ),
+            ]
+        )
 
 Insert 59 days of measurements, covering January and February 2022:
 
@@ -202,8 +217,9 @@ For example, to load only April 2022:
 
 .. jupyter-execute::
 
-    loaded = collection.load(filters='year == 2022 and month == 4',
-                             distributed=False)
+    loaded = collection.load(
+        filters='year == 2022 and month == 4', distributed=False
+    )
     loaded.variables['ssh'].shape
 
 Alternatively, ``selected_partitions`` accepts a list of partition paths
@@ -211,8 +227,9 @@ relative to ``base_dir``:
 
 .. jupyter-execute::
 
-    loaded = collection.load(selected_partitions=['year=2022/month=01'],
-                             distributed=False)
+    loaded = collection.load(
+        selected_partitions=['year=2022/month=01'], distributed=False
+    )
     loaded.variables['ssh'].shape
 
 If no partition matches the selection, ``load`` returns ``None``:
@@ -236,15 +253,19 @@ Here, add an ``anomaly`` variable with the same dimensions as ``ssh``:
 .. jupyter-execute::
 
     collection.add_variable(
-        meta.VariableSchema(name='anomaly',
-                      dtype='float32',
-                      dimensions=('num_lines', 'num_pixels'),
-                      fill_value=-32.0,
-                      attrs=(meta.Attribute('units', 'm'), )),
-        distributed=False)
+        meta.VariableSchema(
+            name='anomaly',
+            dtype='float32',
+            dimensions=('num_lines', 'num_pixels'),
+            fill_value=-32.0,
+            attrs=(meta.Attribute('units', 'm'),),
+        ),
+        distributed=False,
+    )
 
-    loaded = collection.load(selected_partitions=['year=2022/month=01'],
-                             distributed=False)
+    loaded = collection.load(
+        selected_partitions=['year=2022/month=01'], distributed=False
+    )
     loaded.variables['anomaly'].values[0, :3]
 
 To populate the variable, use
@@ -262,10 +283,12 @@ of its partition is calculated.
         height = zds.variables['ssh'].values
         return {'anomaly': (height - height.mean()).astype('float32')}
 
+
     collection.update(anomaly, distributed=False)
 
-    loaded = collection.load(selected_partitions=['year=2022/month=01'],
-                             distributed=False)
+    loaded = collection.load(
+        selected_partitions=['year=2022/month=01'], distributed=False
+    )
     loaded.variables['anomaly'].values[0, :3]
 
 Because each partition represents one month, the mean is calculated
@@ -304,8 +327,8 @@ Where to go next
 :doc:`auto_examples/ex_view`
     Create views to store variables derived from an existing collection.
 
-:doc:`auto_examples/ex_indexing`
-    Build an index to access part of a collection without opening it.
+:doc:`indexers`
+    Find and load rows by the values of one or more variables.
 
 :doc:`auto_examples/ex_without_dask`
     Read and write collections without a Dask cluster.

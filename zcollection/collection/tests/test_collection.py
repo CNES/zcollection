@@ -1018,7 +1018,7 @@ def test_list_partitions(
     assert partitions == list(
         map(full_path, [selected_partitions[0], selected_partitions[2]]))
 
-    indexer = zcol.map(
+    selected_rows = zcol.map(
         lambda x: slice(0, x.dimensions['num_lines'])  # type: ignore[arg-type]
     ).compute()[3:]
 
@@ -1027,7 +1027,7 @@ def test_list_partitions(
         'year=2000/month=01/day=13'
     ]
     partitions = list(
-        zcol.partitions(indexer=indexer,
+        zcol.partitions(selected_rows=selected_rows,
                         selected_partitions=selected_partitions))
     assert partitions == list(map(full_path, selected_partitions[-1:]))
 
@@ -1925,23 +1925,24 @@ def test_map_partition(
 @pytest.mark.parametrize('fs', ['local_fs', 's3_fs'])
 @pytest.mark.parametrize('arrays_type', ['dask_arrays', 'numpy_arrays'])
 @pytest.mark.parametrize('distributed', [False, True])
-def test_indexer(
+def test_load_selected_rows(
     dask_client,  # noqa: F811
     fs,
     arrays_type,
     distributed,
     request,
 ) -> None:
-    """Test loading selected data using an indexer."""
+    """Selecting every row gives the same values as loading without a
+    selection."""
     tested_fs = request.getfixturevalue(fs)
     delayed = request.getfixturevalue(arrays_type)
     zcol = create_test_collection(tested_fs,
                                   delayed=delayed,
                                   distributed=distributed)
 
-    indexers = zcol.map(lambda x: slice(  # type: ignore[arg-type]
+    selected_rows = zcol.map(lambda x: slice(  # type: ignore[arg-type]
         0, x.dimensions['num_lines'])).compute()
-    zds1 = zcol.load(indexer=indexers,
+    zds1 = zcol.load(selected_rows=selected_rows,
                      delayed=delayed,
                      distributed=distributed)
     assert zds1 is not None
@@ -2624,8 +2625,8 @@ def test_load_with_iterators(tmp_path) -> None:
                                          str(tmp_path / 'collection'))
     zcol.insert(data, distributed=False)
 
-    indexer = (((('key', key), ), slice(1, 3)) for key in (1, 2))
-    result = zcol.load(indexer=indexer,
+    selected_rows = (((('key', key), ), slice(1, 3)) for key in (1, 2))
+    result = zcol.load(selected_rows=selected_rows,
                        selected_variables=iter(('value', 'pixel')),
                        selected_partitions=iter(('key=1', 'key=2')),
                        distributed=False)

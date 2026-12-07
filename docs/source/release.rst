@@ -8,6 +8,9 @@ New features
 ^^^^^^^^^^^^
 
 * Collections can be read and written without a Dask cluster (:pr:`16`).
+* :py:class:`zcollection.indexers.VariableIndexer` indexes collection rows
+  by the values of one or more variables, without requiring a custom
+  indexer class. See :doc:`indexers`.
 * :py:func:`zcollection.progress` displays progress bars and failure counts
   for partition operations, with or without Dask. See :doc:`progress`.
 * ``partitions``, ``load``, ``update``, ``map``, and ``map_overlap``
@@ -160,6 +163,9 @@ Partition selection and processing
 * :py:meth:`.Collection.validate_partitions` returns a tuple of invalid
   partition paths relative to the collection. It also detects partitions
   missing an array for a declared variable spanning the partitioned dimension.
+* Loading with ``selected_rows`` and :py:meth:`.View.load` no longer fail
+  when the collection or view path contains a directory that looks like a
+  partition key, such as ``day=5`` in ``/data/day=5/collection``.
 
 Variables and datasets
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -237,6 +243,16 @@ Views and recovery
   so a partially completed copy can be opened with the partitions present
   in its target storage.
 
+Deprecated APIs
+^^^^^^^^^^^^^^^
+
+* ``zcollection.indexing`` is deprecated in favor of ``zcollection.indexers``,
+  which provides a rewritten indexing API. Queries use PyArrow expressions,
+  ``update()`` supports selected partitions, and ``open()`` restores persistent
+  indexer settings. Importing ``zcollection.indexing`` emits a
+  ``DeprecationWarning``. Index files created with the previous API must be
+  rebuilt because the new API cannot open them. See :doc:`indexers`.
+
 Removed APIs
 ^^^^^^^^^^^^
 
@@ -251,6 +267,9 @@ Removed APIs
 Renamed APIs
 ^^^^^^^^^^^^
 
+* ``load`` and ``partitions`` on collections and views: ``indexer`` is now
+  ``selected_rows``, and ``zcollection.Indexer`` is now
+  ``zcollection.RowSelection``.
 * :py:meth:`.Collection.map_overlap`: ``npartition`` is now ``npartitions``.
 * :py:meth:`.View.drop_variable`: ``varname`` is now ``variable``.
 * ``meta.Variable`` and ``meta.Dataset`` are now
@@ -266,6 +285,8 @@ Requirements
 * NumPy 2 or later.
 * Zarr 3.4 or later, and fsspec 2024.12.0 or later. The upper bounds on
   ``fsspec`` and ``numcodecs`` have been removed.
+* PyArrow remains optional but must now be version 21 or later. Install it
+  with ``pip install "zcollection[indexers]"`` to use the indexers.
 
 
 2026.6.0

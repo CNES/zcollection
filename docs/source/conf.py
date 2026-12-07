@@ -78,11 +78,11 @@ autodoc_type_aliases = dict(
     ArrayLike='ArrayLike',
     DType='DType',
     DTypeLike='DTypeLike',
-    Indexer='Indexer',
     NDArray='NDArray',
     NDMaskedArray='NDMaskedArray',
     PartitionCallback='PartitionCallback',
     QueryDict='QueryDict',
+    RowSelection='zcollection.collection.abc.RowSelection',
     Scalar='Scalar',
 )
 
@@ -124,6 +124,7 @@ intersphinx_mapping = {
     'fsspec': ('https://filesystem-spec.readthedocs.io/en/latest/', None),
     'numcodecs': ('https://numcodecs.readthedocs.io/en/stable/', None),
     'numpy': ('https://numpy.org/doc/stable/', None),
+    'pyarrow': ('https://arrow.apache.org/docs/', None),
     'python': ('https://docs.python.org/3/', None),
     'xarray': ('https://docs.xarray.dev/en/stable/', None),
     'zarr': ('https://zarr.readthedocs.io/en/stable', None),

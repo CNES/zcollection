@@ -37,9 +37,9 @@ from .. import (
 from ..partitions import FILENAME as INDEX_FILENAME, PartitionIndex
 from .abc import (
     IMMUTABLE,
-    Indexer,
     PartitionFilter,
     ReadOnlyCollection,
+    RowSelection,
     WritableCollection,
 )
 from .callable_objects import (
@@ -59,11 +59,11 @@ from .detail import (
 
 __all__ = (
     'IMMUTABLE',
-    'Indexer',
     'PartitionFilter',
     'PartitionInfo',
     'PartitionSlice',
     'ReadOnlyCollection',
+    'RowSelection',
     'UpdateCallable',
     'WrappedPartitionCallable',
     '_insert',

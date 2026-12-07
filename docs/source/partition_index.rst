@@ -26,7 +26,7 @@ subset, specify which partitions to check using ``filters``:
 
 .. code-block:: python
 
-    view.is_synced(filters="year == 2026", distributed=False)
+    view.is_synced(filters='year == 2026', distributed=False)
 
 The method returns ``False`` if a selected partition is missing from
 the view or its reference axis has changed. This also applies to new
@@ -43,7 +43,7 @@ If the index no longer matches the partitions present in storage, use
 
     import zcollection
 
-    collection = zcollection.open_collection("/data/measurements", mode="w")
+    collection = zcollection.open_collection('/data/measurements', mode='w')
     paths = collection.reindex()
 
 The rebuilt index reflects the partitions currently present in storage.

@@ -81,6 +81,11 @@ Partition index
     :doc:`partition_index` for details on how the index is used and how to
     recover from inconsistencies.
 
+Indexer
+    A tool for finding rows by the values of one or more variables.
+    It records keys and row intervals in a separate Parquet file, allowing
+    collections and views to load matching measurements. See :doc:`indexers`.
+
 Immutable variable
     A variable that does not span the dimension used to partition the
     collection. Its values are identical across partitions and are stored

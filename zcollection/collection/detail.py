@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 import dataclasses
+import itertools
 import sys
 import time
 import traceback
@@ -56,6 +57,9 @@ MAX_TRIES: int = 10
 
 #: The largest number of partitions named in the note of a failed removal.
 _NAMED_PARTITIONS = 10
+
+# Group many slices to avoid building a dataset and Dask tasks for each one.
+_MIN_SLICES_FOR_GROUPED_READ = 50
 
 
 @dataclasses.dataclass(frozen=True)
@@ -639,7 +643,27 @@ def _insert(
         raise
 
 
-def _load_and_apply_indexer(
+def select_row_slices(ds: dataset.Dataset, dimension: str,
+                      slices: Sequence[slice]) -> list[dataset.Dataset]:
+    """Return datasets for the requested row slices, in input order.
+
+    Repeated rows are preserved. The caller concatenates the datasets along
+    the row dimension.
+    """
+    if (len(slices) < _MIN_SLICES_FOR_GROUPED_READ
+            or dimension not in ds.dimensions):
+        return [ds.isel({dimension: span}) for span in slices]
+
+    size = ds.dimensions[dimension]
+    ranges = [range(*span.indices(size)) for span in slices]
+    row_count = sum(len(rows) for rows in ranges)
+    positions = numpy.fromiter(itertools.chain.from_iterable(ranges),
+                               dtype=numpy.intp,
+                               count=row_count)
+    return [ds.isel({dimension: positions})]
+
+
+def _load_partition_rows(
     args: tuple[tuple[tuple[str, int], ...], list[slice]],
     *,
     delayed: bool,
@@ -648,11 +672,11 @@ def _load_and_apply_indexer(
     partition_properties: PartitioningProperties,
     selected_variables: Iterable[str] | None,
 ) -> list[dataset.Dataset]:
-    """Load a partition and apply its indexer.
+    """Load the selected rows from one partition.
 
     Args:
-        args: Partition keys and corresponding indexer.
-        fs: File system storing the partition.
+        args: A partition key and its row slices.
+        fs: The file system storing the partition.
         partition_handler: The partitioning scheme.
         partition_properties: Properties of the collection partitioning.
         selected_variables: Variables to load.
@@ -675,4 +699,4 @@ def _load_and_apply_indexer(
     except AbsentPartition:
         warn_absent_partition(partition)
         return []
-    return [zds.isel({partition_properties.dim: indexer}) for indexer in items]
+    return select_row_slices(zds, partition_properties.dim, items)

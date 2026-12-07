@@ -18,11 +18,10 @@ Required dependencies
 Optional dependencies
 ---------------------
 
-- `pyarrow <https://arrow.apache.org/docs/python/>`_, required for the
-  indexing API.
+- `pyarrow <https://arrow.apache.org/docs/python/>`_ (21 or later),
+  required for the Parquet indexers.
 - `tqdm <https://tqdm.github.io/>`_, required to display
   :doc:`progress bars <progress>`.
-
 
 Installing ZCollection
 ----------------------
@@ -35,11 +34,19 @@ Installing ZCollection
 
           $ conda install -c conda-forge zcollection
 
+      To use the Parquet indexers, install PyArrow separately::
+
+          $ conda install -c conda-forge "pyarrow>=21"
+
    .. tab-item:: pip
 
       ZCollection is available on PyPI::
 
           $ pip install zcollection
+
+      To use the Parquet indexers, install the indexing dependencies::
+
+          $ pip install "zcollection[indexers]"
 
    .. tab-item:: From source
 
@@ -49,8 +56,8 @@ Installing ZCollection
           $ conda install -c conda-forge dask distributed fasteners fsspec \
               numcodecs numpy xarray zarr
 
-      Include ``pyarrow`` if you plan to use the indexing API, and ``tqdm``
-      if you want to display progress bars.
+      Install ``pyarrow>=21`` to use the Parquet indexers and ``tqdm``
+      to display progress bars.
 
       Clone the repository and navigate to its directory::
 
@@ -69,9 +76,10 @@ Testing
 ZCollection uses `pytest <https://pytest.org>`_ for testing. To run the test
 suite, install the test dependencies::
 
-    $ pip install '.[test]'
+    $ pip install '.[test,indexers]'
 
-This installs ``pytest``, ``pytest-cov``, and ``tqdm``.
+This installs ``pytest``, ``pytest-cov``, ``tqdm``, and PyArrow 21
+or later.
 
 From the root of the cloned repository, run::
 

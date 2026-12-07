@@ -24,6 +24,7 @@ import numpy
 
 from .. import collection, dataset, meta, store
 from ..collection.callable_objects import WrappedPartitionCallable
+from ..collection.detail import select_row_slices
 from ..execution import SKIPPED, Skipped
 from ..fs_utils import get_fs, join_path
 from ..storage import (
@@ -186,7 +187,7 @@ def _held_one_dataset(
     so its wrapper cannot be used here.
 
     Args:
-        args: The partition keys and indexer.
+        args: The partition key and its row slices.
         **kwargs: The arguments of :func:`_load_one_dataset`.
 
     Returns:
@@ -214,7 +215,7 @@ def _load_one_dataset(
     """Load a reference partition and merge in the variables of the view.
 
     Args:
-        args: The partition keys and indexer.
+        args: The partition key and its row slices.
         base_dir: Base directory of the view.
         delayed: If True, load the dataset lazily.
         fs: The file system used to access the variables in the view.
@@ -272,11 +273,8 @@ def _load_one_dataset(
                             delayed=delayed,
                             selected_variables=selected_variables))
 
-    # Apply indexing if needed.
-    if len(slices):
-        ds_list: list[dataset.Dataset] = [
-            zds.isel({view_ref.dimension: indexer}) for indexer in slices
-        ]
+    if slices:
+        ds_list = select_row_slices(zds, view_ref.dimension, slices)
         zds = ds_list.pop(0)
         if ds_list:
             zds = zds.concat(ds_list, view_ref.dimension)

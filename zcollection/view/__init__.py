@@ -336,7 +336,7 @@ class View(WritableCollection):
         self,
         *,
         filters: collection.PartitionFilter = None,
-        indexer: collection.Indexer | None = None,
+        selected_rows: collection.RowSelection | None = None,
         selected_partitions: Iterable[str] | None = None,
         relative: bool = False,
     ) -> Iterator[str]:
@@ -344,7 +344,8 @@ class View(WritableCollection):
 
         Args:
             filters: Filters selecting reference partitions.
-            indexer: The indexer to apply.
+            selected_rows (:data:`.RowSelection`, optional):
+                Row selection identifying the view partitions to list.
             selected_partitions: Partition paths relative to the view.
             relative: If ``True``, return paths relative to the view.
                 Defaults to ``False`` (paths include the view directory).
@@ -355,7 +356,7 @@ class View(WritableCollection):
         held: frozenset[str] = self._held_partitions()
         listed = tuple(
             self.view_ref.partitions(filters=filters,
-                                     indexer=indexer,
+                                     selected_rows=selected_rows,
                                      selected_partitions=selected_partitions,
                                      relative=True))
         if selected_partitions is not None:
@@ -564,7 +565,7 @@ class View(WritableCollection):
         *,
         delayed: bool | None = None,
         filters: collection.PartitionFilter = None,
-        indexer: collection.Indexer | None = None,
+        selected_rows: collection.RowSelection | None = None,
         selected_variables: Iterable[str] | None = None,
         selected_partitions: Iterable[str] | None = None,
         distributed: bool = True,
@@ -578,7 +579,8 @@ class View(WritableCollection):
                 To get more information on the predicate, see the
                 documentation of the :meth:`Collection.partitions
                 <zcollection.collection.Collection.partitions>` method.
-            indexer: The indexer to apply.
+            selected_rows (:data:`.RowSelection`, optional):
+                Partition keys and row slices to load.
             selected_variables: Names of the variables to load from the view
                 and its reference collection. If ``None``, load all variables.
             selected_partitions: The paths of the partitions to select, relative
@@ -587,7 +589,7 @@ class View(WritableCollection):
 
         Returns:
             A dataset with the selected partitions, or ``None`` when
-            ``filters``, ``indexer`` or ``selected_partitions`` select no
+            ``filters``, ``selected_rows`` or ``selected_partitions`` select no
             data. Without an explicit partition selection, immutable
             variables from the reference can be loaded alone.
 
@@ -601,18 +603,20 @@ class View(WritableCollection):
 
         array: dataset.Dataset | None = None
         datasets: list[tuple[dataset.Dataset, str]]
-        indexer = tuple_or_none(indexer)
+        selected_rows = tuple_or_none(selected_rows)
         selected_variables = string_tuple_or_none(selected_variables)
         partitions = self.partitions(filters=filters,
-                                     indexer=indexer,
-                                     selected_partitions=selected_partitions)
+                                     selected_rows=selected_rows,
+                                     selected_partitions=selected_partitions,
+                                     relative=True)
 
-        if indexer is not None:
+        if selected_rows is not None:
             arguments = tuple(
-                collection.abc.build_indexer_args(self.view_ref,
-                                                  filters,
-                                                  indexer,
-                                                  partitions=partitions))
+                collection.abc.group_slices_by_partition(
+                    self.view_ref,
+                    filters,
+                    selected_rows,
+                    partitions=partitions))
             if len(arguments) == 0:
                 return None
         else:
@@ -660,7 +664,7 @@ class View(WritableCollection):
 
         # An explicit selection with no partition data returns None.
         # Without a selection, immutable variables can still be loaded alone.
-        if array is None and (filters is not None or indexer is not None
+        if array is None and (filters is not None or selected_rows is not None
                               or selected_partitions is not None):
             return None
 

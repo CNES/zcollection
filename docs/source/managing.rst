@@ -17,23 +17,34 @@ segments containing three, two, and four samples.
     import tempfile
 
     import numpy
+
     import zcollection
     from zcollection import meta
 
     root = pathlib.Path(tempfile.mkdtemp())
     origin = numpy.datetime64('2026-01-01', 'D')
-    data = zcollection.Dataset([
-        zcollection.Array(
-            'time', origin + numpy.arange(9).astype('timedelta64[D]'),
-            ('sample', )),
-        zcollection.Array(
-            'segment', numpy.repeat([1, 2, 3], [3, 2, 4]), ('sample', )),
-        zcollection.Array(
-            'signal', numpy.arange(9, dtype='float64') ** 2, ('sample', )),
-    ], delayed=False)
+    data = zcollection.Dataset(
+        [
+            zcollection.Array(
+                'time',
+                origin + numpy.arange(9).astype('timedelta64[D]'),
+                ('sample',),
+            ),
+            zcollection.Array(
+                'segment', numpy.repeat([1, 2, 3], [3, 2, 4]), ('sample',)
+            ),
+            zcollection.Array(
+                'signal', numpy.arange(9, dtype='float64') ** 2, ('sample',)
+            ),
+        ],
+        delayed=False,
+    )
     collection = zcollection.create_collection(
-        'time', data, zcollection.partitioning.Sequence(('segment', )),
-        str(root / 'collection'))
+        'time',
+        data,
+        zcollection.partitioning.Sequence(('segment',)),
+        str(root / 'collection'),
+    )
     collection.insert(data, distributed=False)
     list(collection.partitions(relative=True))
 
@@ -58,11 +69,14 @@ to ``-1``:
 .. jupyter-execute::
 
     collection.add_variable(
-        meta.VariableSchema('quality', 'int8', dimensions=('sample', ),
-                            fill_value=-1),
-        distributed=False)
-    loaded = collection.load(selected_variables=('quality', ), delayed=False,
-                             distributed=False)
+        meta.VariableSchema(
+            'quality', 'int8', dimensions=('sample',), fill_value=-1
+        ),
+        distributed=False,
+    )
+    loaded = collection.load(
+        selected_variables=('quality',), delayed=False, distributed=False
+    )
     loaded['quality'].values
 
 When a ``fill_value`` is specified, all values are initially masked

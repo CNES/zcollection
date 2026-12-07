@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+import importlib
 import itertools
 
 import fsspec
@@ -13,8 +14,8 @@ import numpy
 import pyarrow
 import pytest
 
-from .. import abc
-from ... import collection, convenience, dataset, partitioning
+from ... import collection, convenience, dataset, indexing, partitioning, view
+from ...indexers import VariableIndexer
 from ...partitioning.tests import data
 from ...tests.cluster import dask_client, dask_cluster  # noqa: F401
 from ...tests.fs import local_fs  # noqa: F401
@@ -82,7 +83,7 @@ def _half_orbit(
     return numpy.fromiter(generator, dtype)
 
 
-class HalfOrbitIndexer(abc.Indexer):
+class HalfOrbitIndexer(indexing.Indexer):
     """Index a SWOT collection by half-orbit."""
     #: Column name of the cycle number.
     CYCLE_NUMBER = 'cycle_number'
@@ -153,6 +154,48 @@ class HalfOrbitIndexer(abc.Indexer):
                         **kwargs)
 
 
+@pytest.mark.usefixtures('dask_client')
+def test_both_indexers_select_the_same_rows(tmp_path):
+    """The deprecated and new indexers select the same rows in collections and
+    views after reopening their index files."""
+    source = dataset.Dataset([
+        dataset.Array('day', numpy.array([1, 1, 1, 2, 2]), ('line', )),
+        dataset.Array('cycle_number', numpy.ones(5, dtype='uint16'),
+                      ('line', )),
+        dataset.Array('pass_number',
+                      numpy.array([3, 4, 4, 4, 5], dtype='uint16'),
+                      ('line', )),
+        dataset.Array('source_id', numpy.array([10, 11, 12, 20, 21]),
+                      ('line', )),
+    ])
+    root = str(tmp_path / 'source')
+    zcol = convenience.create_collection('day', source,
+                                         partitioning.Sequence(('day', )),
+                                         root)
+    zcol.insert(source, distributed=False)
+    target = convenience.create_view(str(tmp_path / 'view'),
+                                     view.ViewReference(root),
+                                     filters='day == 2',
+                                     distributed=False)
+
+    legacy_path = tmp_path / 'legacy.parquet'
+    HalfOrbitIndexer.create(legacy_path, zcol).update(zcol)
+    path = tmp_path / 'passes.parquet'
+    VariableIndexer(variables=('cycle_number', 'pass_number'),
+                    path=path).update(zcol, distributed=False)
+    legacy = HalfOrbitIndexer.open(legacy_path)
+    current = VariableIndexer.open(path)
+    legacy_selection = tuple(legacy.query({'pass_number': 4}))
+    selection = current.query(pyarrow.compute.field('pass_number') == 4)
+    for reader, expected in ((zcol, [11, 12, 20]), (target, [20])):
+        for matches in (legacy_selection, selection):
+            loaded = reader.load(selected_rows=matches,
+                                 selected_variables='source_id',
+                                 distributed=False)
+            numpy.testing.assert_array_equal(loaded['source_id'].values,
+                                             expected)
+
+
 def test_indexer(
         dask_client,  # noqa: F811
         local_fs,  # noqa: F811
@@ -183,7 +226,7 @@ def test_indexer(
     indexer.update(zcol)
     assert isinstance(indexer.table, pyarrow.Table)
 
-    selection = zcol.load(indexer=indexer.query({'cycle_number': 2}))
+    selection = zcol.load(selected_rows=indexer.query({'cycle_number': 2}))
     assert selection is not None
     assert set(selection.variables['cycle_number'].values) == {2}
 
@@ -195,16 +238,17 @@ def test_indexer(
 
     # Updating the index should not change the indexer.
     indexer.update(zcol)
-    other = zcol.load(indexer=indexer.query({'cycle_number': 2}))
+    other = zcol.load(selected_rows=indexer.query({'cycle_number': 2}))
     assert other is not None
     assert numpy.all(
         other['observation'].values == selection['observation'].values)
 
-    selection = zcol.load(indexer=indexer.query({'cycle_number': [2, 4]}))
+    selection = zcol.load(
+        selected_rows=indexer.query({'cycle_number': [2, 4]}))
     assert selection is not None
     assert set(selection.variables['cycle_number'].values) == {2, 4}
 
-    selection = zcol.load(indexer=indexer.query({
+    selection = zcol.load(selected_rows=indexer.query({
         'cycle_number': [2, 4],
         'pass_number': 1
     }))
@@ -212,7 +256,7 @@ def test_indexer(
     assert set(selection.variables['cycle_number'].values) == {2, 4}
     assert set(selection.variables['pass_number'].values) == {1}
 
-    selection = zcol.load(indexer=indexer.query({
+    selection = zcol.load(selected_rows=indexer.query({
         'cycle_number': [2, 4],
         'pass_number': [1, 5]
     }))
@@ -224,7 +268,7 @@ def test_indexer(
         local_fs.collection.joinpath('index.parquet')),
                                     filesystem=local_fs.fs)
     assert indexer.meta == {'attribute': b'value'}
-    selection = zcol.load(indexer=indexer.query({
+    selection = zcol.load(selected_rows=indexer.query({
         'cycle_number': [2, 4],
         'pass_number': [1, 5]
     }))
@@ -255,3 +299,10 @@ def test_a_partition_key_that_does_not_fit_its_type():
 
     with pytest.raises(ValueError, match="of 'cycle_number' does not fit"):
         indexer._partition_column('cycle_number', 70000, 3)
+
+
+def test_importing_the_module_warns_of_its_deprecation() -> None:
+    """Importing ``zcollection.indexing`` emits a deprecation warning pointing
+    to its replacement."""
+    with pytest.warns(DeprecationWarning, match='zcollection.indexers'):
+        importlib.reload(indexing)

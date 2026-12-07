@@ -36,6 +36,8 @@ requirements:
     - numpy >=2
     - xarray
     - zarr >=3.4
+  run_constraints:
+    - pyarrow >=21
 
 tests:
   - python:

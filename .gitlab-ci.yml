@@ -154,7 +154,7 @@ conda-test:
       mamba create -y -n test_pkg
       "python=$PYTHON_VERSION"
       "zcollection=$PACKAGE_VERSION"
-      pytest pyarrow s3fs tqdm
+      pytest "pyarrow>=21" s3fs tqdm
       -c "$CI_PROJECT_DIR/build/conda_packages"
     - conda activate test_pkg
     - SITE_PACKAGES="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"

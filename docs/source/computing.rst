@@ -21,22 +21,33 @@ divided into three segments containing three, two, and four samples.
     import tempfile
 
     import numpy
+
     import zcollection
 
     root = pathlib.Path(tempfile.mkdtemp())
     origin = numpy.datetime64('2026-01-01', 'D')
-    data = zcollection.Dataset([
-        zcollection.Array(
-            'time', origin + numpy.arange(9).astype('timedelta64[D]'),
-            ('sample', )),
-        zcollection.Array(
-            'segment', numpy.repeat([1, 2, 3], [3, 2, 4]), ('sample', )),
-        zcollection.Array(
-            'signal', numpy.arange(9, dtype='float64') ** 2, ('sample', )),
-    ], delayed=False)
+    data = zcollection.Dataset(
+        [
+            zcollection.Array(
+                'time',
+                origin + numpy.arange(9).astype('timedelta64[D]'),
+                ('sample',),
+            ),
+            zcollection.Array(
+                'segment', numpy.repeat([1, 2, 3], [3, 2, 4]), ('sample',)
+            ),
+            zcollection.Array(
+                'signal', numpy.arange(9, dtype='float64') ** 2, ('sample',)
+            ),
+        ],
+        delayed=False,
+    )
     collection = zcollection.create_collection(
-        'time', data, zcollection.partitioning.Sequence(('segment', )),
-        str(root / 'collection'))
+        'time',
+        data,
+        zcollection.partitioning.Sequence(('segment',)),
+        str(root / 'collection'),
+    )
     collection.insert(data, distributed=False)
     list(collection.partitions(relative=True))
 
@@ -53,6 +64,7 @@ For example, calculate the mean of ``signal`` in each partition:
 
     def mean(ds):
         return float(ds['signal'].values.mean())
+
 
     bag = collection.map(mean, delayed=False)
     bag.compute(scheduler='synchronous')
@@ -89,17 +101,21 @@ segments 2 and 3:
 
 .. jupyter-execute::
 
-    bag = collection.map(mean, selected_variables='signal',
-                         filters='segment >= 2', delayed=False)
+    bag = collection.map(
+        mean, selected_variables='signal', filters='segment >= 2', delayed=False
+    )
     bag.compute(scheduler='synchronous')
 
 You can also select partitions explicitly by their paths:
 
 .. jupyter-execute::
 
-    bag = collection.map(mean, selected_variables=('signal', ),
-                         selected_partitions=['segment=1', 'segment=3'],
-                         delayed=False)
+    bag = collection.map(
+        mean,
+        selected_variables=('signal',),
+        selected_partitions=['segment=1', 'segment=3'],
+        delayed=False,
+    )
     bag.compute(scheduler='synchronous')
 
 Additional positional and keyword arguments are forwarded to the
@@ -110,8 +126,10 @@ function. For example, to multiply each mean by a given factor:
     def scaled_mean(ds, scale):
         return float(ds['signal'].values.mean() * scale)
 
-    collection.map(scaled_mean, 2.0, selected_variables=('signal', ),
-                   delayed=False).compute(scheduler='synchronous')
+
+    collection.map(
+        scaled_mean, 2.0, selected_variables=('signal',), delayed=False
+    ).compute(scheduler='synchronous')
 
 
 Knowing which partition is processed
@@ -130,8 +148,10 @@ For example, retrieve the name and keys of each partition:
     def describe(ds, *, partition_info):
         return partition_info.name, partition_info.partition
 
-    collection.map(describe, selected_variables=('signal', ),
-                   delayed=False).compute(scheduler='synchronous')
+
+    collection.map(describe, selected_variables=('signal',), delayed=False).compute(
+        scheduler='synchronous'
+    )
 
 The ``PartitionInfo`` object provides the following attributes:
 
@@ -211,12 +231,15 @@ the signal, missing samples are treated as zeros.
 
     kernel = numpy.full(3, 1 / 3)
 
+
     def smooth(ds, *, partition_info):
         window = numpy.convolve(ds['signal'].values, kernel, mode='same')
         return window[partition_info.indices].round(2).tolist()
 
-    collection.map_overlap(smooth, depth=1, selected_variables=('signal', ),
-                           delayed=False).compute(scheduler='synchronous')
+
+    collection.map_overlap(
+        smooth, depth=1, selected_variables=('signal',), delayed=False
+    ).compute(scheduler='synchronous')
 
 The meaning of ``partition_info.indices`` remains the same even when
 ``selected_variables`` excludes variables spanning the partitioned
@@ -247,8 +270,9 @@ in this example.
     import zarr
 
     weights_path = str(root / 'weights.zarr')
-    zarr.create_array(weights_path, data=numpy.arange(1.0, 10.0), chunks=(3, ))
+    zarr.create_array(weights_path, data=numpy.arange(1.0, 10.0), chunks=(3,))
     weights = dask.array.from_zarr(weights_path)
+
 
     def weighted_mean(ds, weights):
         first_day = ds['time'].values[0].astype('datetime64[D]')
@@ -257,9 +281,10 @@ in this example.
         selected = weights[start:stop].compute()
         return float(numpy.average(ds['signal'].values, weights=selected))
 
-    collection.map(weighted_mean, weights,
-                   selected_variables=('time', 'signal'),
-                   delayed=False).compute(scheduler='synchronous')
+
+    collection.map(
+        weighted_mean, weights, selected_variables=('time', 'signal'), delayed=False
+    ).compute(scheduler='synchronous')
 
 Only the chunks intersecting the selected slice are read. For segment 3,
 the function selects ``weights[5:9]``, which spans two chunks of the
