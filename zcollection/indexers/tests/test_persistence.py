@@ -10,6 +10,7 @@ import os
 import pathlib
 import re
 import shutil
+import sys
 from unittest import mock
 
 import dask.distributed
@@ -33,6 +34,7 @@ from zcollection import (
 from zcollection.indexers import Fragments, Indexer, VariableIndexer
 from zcollection.tests.cluster import dask_client, dask_cluster  # noqa: F401
 
+from .. import _parquet
 from .._parquet import _METADATA
 
 
@@ -374,7 +376,7 @@ def test_index_storage_is_independent_of_collection(tmp_path, backend,
         assert fs.find(bucket) == [f"{bucket}/{relative}"]
     if backend == 'memory':
         assert not (tmp_path / relative).exists()
-        fs.rm(str(tmp_path), recursive=True)
+        fs.rm(tmp_path.as_posix(), recursive=True)
 
 
 def test_successive_updates_from_two_open_instances(tmp_path):
@@ -426,20 +428,24 @@ def test_next_read_sees_another_instances_publication(tmp_path, method):
         return reader.query(
             pyarrow.compute.field('value') == 7).partitions['day=1']
 
-    with mock.patch.object(pyarrow, 'memory_map',
-                           wraps=pyarrow.memory_map) as open_file:
+    # Windows opens the local file for each scan so idle readers allow updates.
+    opens_per_scan = 1 if sys.platform == 'win32' else 0
+    with mock.patch.object(_parquet,
+                           '_parquet_fragment',
+                           wraps=_parquet._parquet_fragment) as open_file:
         original = read()
-        open_file.assert_not_called()
+        assert open_file.call_count == opens_per_scan
 
     def swap_values(ds):
         return {'value': ds['value'].values[::-1].copy()}
 
     collection.update(swap_values, variables=['value'], distributed=False)
     writer.update(collection, distributed=False)
-    with mock.patch.object(pyarrow, 'memory_map',
-                           wraps=pyarrow.memory_map) as open_file:
+    with mock.patch.object(_parquet,
+                           '_parquet_fragment',
+                           wraps=_parquet._parquet_fragment) as open_file:
         current = read()
-        open_file.assert_called_once()
+        assert open_file.call_count == opens_per_scan + 1
     if method == 'for_partition':
         assert list(original) == [((7, ), slice(0, 1)), ((9, ), slice(1, 2))]
         assert list(current) == [((9, ), slice(0, 1)), ((7, ), slice(1, 2))]
@@ -481,13 +487,21 @@ def test_query_reads_one_version_during_its_scan(tmp_path, monkeypatch):
     collection.update(revise_values, variables=['value'], distributed=False)
     scan_reader = reader._current_reader()
     pieces = scan_reader._iter_partition_pieces
+    replacement_blocked = False
 
     def publish_between_partitions(*args, **kwargs):
+        nonlocal replacement_blocked
         stream = pieces(*args, **kwargs)
         yield next(stream)
-        # Replace the index file between partition reads without restarting the
-        # scan.
-        writer.update(collection, distributed=False)
+        try:
+            writer.update(collection, distributed=False)
+        except PermissionError as exc:
+            # Windows may refuse to replace the file during an active scan.
+            if (sys.platform != 'win32' or exc.winerror not in (5, 32)
+                    or exc.filename2 is None or pathlib.Path(
+                        exc.filename2) != pathlib.Path(writer.path)):
+                raise
+            replacement_blocked = True
         yield from stream
 
     monkeypatch.setattr(scan_reader, '_iter_partition_pieces',
@@ -500,6 +514,9 @@ def test_query_reads_one_version_during_its_scan(tmp_path, monkeypatch):
         'day=1': [((7, ), slice(0, 1))],
         'day=2': [((7, ), slice(0, 1))],
     }
+    if replacement_blocked:
+        assert list(writer.for_partition('day=2')) == [((7, ), slice(0, 1))]
+        writer.update(collection, distributed=False)
     assert list(writer.for_partition('day=2')) == [((9, ), slice(0, 1))]
 
 
@@ -661,15 +678,14 @@ def test_update_propagates_read_error_after_replacing_file(
                             variables=('day', ))
     index.update(collection, selected_partitions=['day=1'], distributed=False)
 
-    def deny_read(path, mode):
+    def deny_read(fs, path):
         raise PermissionError(path)
 
     with monkeypatch.context() as patch:
-        patch.setattr(pyarrow, 'memory_map', deny_read)
+        patch.setattr(_parquet, '_parquet_fragment', deny_read)
         with pytest.raises(PermissionError) as error:
-            index.update(collection,
-                         selected_partitions=['day=2'],
-                         distributed=False)
+            # A full update only reads the index file after replacing it.
+            index.update(collection, distributed=False)
 
     assert error.value.args == (index.path, )
     reopened = VariableIndexer.open(index.path)
@@ -769,7 +785,7 @@ def test_first_update_rejects_file_as_parent(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, 'read_partition', unexpected_read)
     with pytest.raises(FileExistsError) as caught:
         index.update(collection, distributed=False)
-    assert str(parent) in str(caught.value)
+    assert pathlib.Path(caught.value.filename) == parent
 
 
 def test_new_indexer_rejects_existing_file(tmp_path, monkeypatch):

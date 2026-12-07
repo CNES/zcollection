@@ -383,8 +383,10 @@ Limitations and considerations
   ``for_partition()`` can be converted with ``day.item()`` for years 1
   through 9999. Be aware that conversion from xarray may change a day
   variable to seconds, in which case its key is a timestamp.
-- **Storage:** Local index files are replaced atomically. On other file
-  systems, a failed write may leave an incomplete file.
+- **Storage:** Local index files are replaced atomically. On Windows, an
+  update may raise ``PermissionError`` if a query is reading the file.
+  Retry the update once the read finishes. On other file systems, a failed
+  write may leave an incomplete file.
 - **Existing files:** To update an existing index file, reopen it with
   :py:meth:`~zcollection.indexers.VariableIndexer.open`. Calling
   :py:meth:`~zcollection.indexers.VariableIndexer.update` on a new indexer

@@ -70,7 +70,7 @@ jobs:
         if [[ ! -e zcollection/version.py ]]; then
           echo "__version__ = '$(git describe --tags --always)'" > zcollection/version.py
         fi
-        pytest -v -ra --s3 --processes
+        pytest -v -ra --s3 --processes --durations=30
 
   win:
     name: win

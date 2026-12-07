@@ -13,6 +13,7 @@ import itertools
 import json
 import operator
 import pathlib
+import sys
 import tempfile
 
 import fsspec.implementations.local
@@ -77,7 +78,12 @@ class ArrowPartitionIndex:
             name: numpy.dtype(dtype)
             for name, dtype in metadata['schema']
         }
-        self.fragment = fragment
+        # Windows cannot replace a local file while its memory map is open.
+        # Keep only the metadata between scans on that platform.
+        self.fragment: pyarrow.dataset.ParquetFileFragment | None = fragment
+        if sys.platform == 'win32' and isinstance(
+                fs, fsspec.implementations.local.LocalFileSystem):
+            self.fragment = None
         physical = fragment.physical_schema
         self.partition_column = _storage_name('partition', schema)
         self.fragment_columns = [
@@ -240,8 +246,13 @@ class ArrowPartitionIndex:
         columns: list[str] | None = None,
     ) -> pyarrow.RecordBatchReader:
         """Read selected rows and columns in file order, in record batches."""
+        fragment = self.fragment
+        if fragment is None:
+            # On Windows, bind this scan and its row-group statistics to the
+            # same open file, even if the index has changed since the last scan.
+            fragment = _parquet_fragment(self.filesystem, self.path)
         # Bound memory use during scans across multiple row groups.
-        scanner = self.fragment.scanner(
+        scanner = fragment.scanner(
             schema=self.scan_schema,
             columns=columns,
             filter=expression,

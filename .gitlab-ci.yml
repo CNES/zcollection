@@ -46,7 +46,7 @@ check:
   stage: doc_and_test
   script:
     - >-
-      pytest -v -ra
+      pytest -v -ra --durations=30
       --processes
       --n_workers=2
       --threads_per_worker=1
@@ -65,7 +65,7 @@ test:
   # Coverage reports are available as artifacts of this manual job.
   script:
     - >-
-      pytest -v -ra
+      pytest -v -ra --durations=30
       --processes
       --n_workers=2
       --threads_per_worker=1
@@ -91,7 +91,7 @@ test-s3:
   script:
     - mamba install -y minio-server
     - >-
-      pytest -v -ra
+      pytest -v -ra --durations=30
       --s3
       --processes
       --n_workers=2
@@ -168,7 +168,7 @@ conda-test:
     - cp "$CI_PROJECT_DIR/conftest.py" "$TEST_ROOT/conftest.py"
     - cd "$TEST_ROOT"
     - >-
-      pytest -v -ra
+      pytest -v -ra --durations=30
       --processes
       --n_workers=2
       --threads_per_worker=1
