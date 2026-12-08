@@ -24,6 +24,7 @@ FILL_VALUES: list[tuple[Any, str, Any]] = [
     (None, 'float64', None),
     (-999.0, 'float64', -999.0),
     (0.0, 'float32', 0.0),
+    (numpy.nan, 'float32', 'NaN'),
     (numpy.nan, 'float64', 'NaN'),
     (numpy.inf, 'float64', 'Infinity'),
     (-numpy.inf, 'float32', '-Infinity'),
@@ -65,12 +66,22 @@ def test_fill_value_serialization(value, dtype, expected) -> None:
     assert json.loads(json.dumps(encoded, allow_nan=False)) == expected
     decoded = serialization.decode_fill_value(expected, dtype)
 
+    if value is not None and dtype.kind == 'f':
+        assert isinstance(decoded, dtype.type)
     if value is None:
         assert decoded is None
     elif isinstance(value, float) and numpy.isnan(value):
         assert numpy.isnan(decoded)
     else:
         assert decoded == value
+
+
+def test_decode_complex_fill_value_with_infinite_imaginary_part() -> None:
+    """An infinite imaginary component can be read under strict NumPy errors."""
+    with numpy.errstate(invalid='raise'):
+        decoded = serialization.decode_fill_value([1.5, 'Infinity'],
+                                                  numpy.dtype('complex64'))
+    assert decoded.imag == numpy.inf
 
 
 @pytest.mark.parametrize(('dtype', 'expected'), DTYPES)

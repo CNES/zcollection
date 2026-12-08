@@ -88,15 +88,19 @@ def _decode_float(data: Any, dtype: numpy.dtype) -> Any:
     """Decode a floating point fill value."""
     named = {'NaN': numpy.nan, 'Infinity': numpy.inf, '-Infinity': -numpy.inf}
     if isinstance(data, str) and data in named:
-        return named[data]
+        data = named[data]
     return numpy.array(data, dtype=dtype)[()]
 
 
 def _decode_complex(data: Any, dtype: numpy.dtype) -> Any:
     """Decode a complex fill value from its two parts."""
     scalar = dtype.type()
-    value = (decode_fill_value(data[0], scalar.real.dtype) +
-             1j * decode_fill_value(data[1], scalar.imag.dtype))
+    real = decode_fill_value(data[0], scalar.real.dtype)
+    imag = decode_fill_value(data[1], scalar.imag.dtype)
+    if numpy.isinf(imag):
+        # Python complex arithmetic avoids NumPy's warning for 0 * infinity.
+        imag = float(imag)
+    value = real + 1j * imag
     return numpy.array(value, dtype=dtype)[()]
 
 

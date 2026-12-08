@@ -20,6 +20,7 @@ configuration and immutable variables.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+from contextlib import nullcontext
 import json
 import logging
 import math
@@ -28,6 +29,7 @@ import pathlib
 import traceback
 import warnings
 
+import dask.distributed
 import fsspec
 import fsspec.implementations.local
 import numpy
@@ -56,7 +58,6 @@ from .abc import Outcome, Status
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
 
-    from .. import dataset
     from ..collection import PartitionFilter
     from ..type_hints import NDArray
 
@@ -489,36 +490,42 @@ def _attributes(
     return tuple(sorted((item.name, item.value) for item in attrs))
 
 
-def _chunks(
-    dirname: str,
-    fs: fsspec.AbstractFileSystem,
-) -> dict[str, tuple[int, ...]]:
-    """Return the chunk shape of every array in a Zarr group.
+def _partition_arrays(group: zarr.Group) -> dict[str, zarr.Array]:
+    """Read array metadata and check the sizes of shared dimensions."""
+    arrays: dict[str, zarr.Array] = {}
+    dimensions: dict[str, int] = {}
+    for name in sorted(group):
+        array = group[name]
+        if not isinstance(array, zarr.Array):
+            raise TypeError(f'partition member {name!r} is not an array')
+        shape = array.shape
+        for axis, dimension in enumerate(read_dimensions(array)):
+            if axis >= len(shape):
+                raise ValueError(f'variable {name} has missing dimensions')
+            size = shape[axis]
+            if dimensions.setdefault(dimension, size) != size:
+                raise ValueError(f'variable {name} has conflicting dimensions')
+        arrays[name] = array
+    return arrays
 
-    Args:
-        dirname: The path of the group.
-        fs: The file system the group is held on.
 
-    Returns:
-        A mapping from array names to chunk shapes.
-    """
-    return {
-        name: array.chunks
-        for name, array in store.open_group(fs, dirname).arrays()
-    }
-
-
-def _variable_differs(first: dataset.Variable,
-                      second: dataset.Variable) -> bool:
+def _variable_differs(name: str, source: zarr.Array,
+                      target: zarr.Array) -> bool:
     """Check whether two variables differ in their migrated properties.
 
     Args:
-        first: The variable read from the source.
-        second: The variable read from the target.
+        name: The name of the variable.
+        source: The Zarr array in the source partition.
+        target: The Zarr array in the target partition.
 
     Returns:
-        Whether their dimensions, attributes, fill values or data differ.
+        Whether their chunks, dimensions, attributes, fill values or data
+        differ.
     """
+    if source.chunks != target.chunks:
+        return True
+    first = storage.open_zarr_array(source, name, delayed=False)
+    second = storage.open_zarr_array(target, name, delayed=False)
     if (first.dimensions != second.dimensions
             or _attributes(first.attrs) != _attributes(second.attrs)):
         return True
@@ -535,6 +542,8 @@ def differing_variables(
     target_dirname: str,
     source_fs: fsspec.AbstractFileSystem,
     target_fs: fsspec.AbstractFileSystem,
+    *,
+    client: dask.distributed.Client | None = None,
 ) -> tuple[str, ...]:
     """Compare the variables and attributes of two Zarr groups.
 
@@ -547,22 +556,33 @@ def differing_variables(
         target_dirname: The path of the group to compare it with.
         source_fs: The file system the source is held on.
         target_fs: The file system the target is held on.
+        client: The Dask client, or ``None`` to compare variables sequentially.
 
     Returns:
         Sorted names of variables that differ or exist in only one group.
     """
-    first = storage.open_zarr_group(source_dirname, source_fs, delayed=False)
-    second = storage.open_zarr_group(target_dirname, target_fs, delayed=False)
-    source_chunks = _chunks(source_dirname, source_fs)
-    target_chunks = _chunks(target_dirname, target_fs)
+    first = store.open_group(source_fs, source_dirname)
+    second = store.open_group(target_fs, target_dirname)
+    source_arrays = _partition_arrays(first)
+    target_arrays = _partition_arrays(second)
 
-    differing: set[str] = set(first.variables) ^ set(second.variables)
-    if _attributes(first.attrs) != _attributes(second.attrs):
+    differing = source_arrays.keys() ^ target_arrays.keys()
+    if dict(first.attrs) != dict(second.attrs):
         differing.add('attributes')
-    for name in set(first.variables) & set(second.variables):
-        if (source_chunks.get(name) != target_chunks.get(name)
-                or _variable_differs(first[name], second[name])):
-            differing.add(name)
+
+    names = sorted(source_arrays.keys() & target_arrays.keys())
+    if client is None:
+        differing.update(name for name in names if _variable_differs(
+            name, source_arrays[name], target_arrays[name]))
+    elif names:
+        futures = client.map(_variable_differs,
+                             names, [source_arrays[name] for name in names],
+                             [target_arrays[name] for name in names],
+                             pure=False)
+        results = storage.execute_transaction(client, futures)
+        differing.update(name
+                         for name, differs in zip(names, results, strict=True)
+                         if differs)
     return tuple(sorted(differing))
 
 
@@ -607,6 +627,7 @@ def _check_one(
     target: str,
     source_fs: fsspec.AbstractFileSystem,
     target_fs: fsspec.AbstractFileSystem,
+    parallel: bool,
 ) -> Outcome:
     """Compare a source partition with its migrated copy.
 
@@ -616,6 +637,7 @@ def _check_one(
         target: The directory the target is stored in.
         source_fs: The file system the source is held on.
         target_fs: The file system the target is held on.
+        parallel: Whether to distribute the variable comparisons with Dask.
 
     Returns:
         An outcome with the partition under ``done`` if values match,
@@ -628,8 +650,15 @@ def _check_one(
 
     source_dirname = fs_utils.join_path(source, partition)
     try:
-        differing = differing_variables(source_dirname, target_dirname,
-                                        source_fs, target_fs)
+        # Let other tasks use this worker's slot while the comparisons run.
+        context = dask.distributed.worker_client(
+        ) if parallel else nullcontext()
+        with context as client:
+            differing = differing_variables(source_dirname,
+                                            target_dirname,
+                                            source_fs,
+                                            target_fs,
+                                            client=client)
         warn_absent(source_dirname, source_fs)
     except Exception as err:
         return _failure(partition, err)
@@ -1026,6 +1055,8 @@ def check_immutable(
     src: collection.ReadOnlyCollection,
     target: str,
     target_fs: fsspec.AbstractFileSystem,
+    *,
+    distributed: bool,
 ) -> Outcome:
     """Compare the immutable variables of a collection with their copies.
 
@@ -1033,6 +1064,7 @@ def check_immutable(
         src: The source collection.
         target: The directory the target is stored in.
         target_fs: The file system the target is held on.
+        distributed: Whether to distribute the variable comparisons with Dask.
 
     Returns:
         ``.immutable`` under ``done`` when the two hold the same values,
@@ -1051,8 +1083,12 @@ def check_immutable(
         return Outcome((), (IMMUTABLE, ), ())
 
     try:
-        differing = differing_variables(source_dirname, target_dirname, src.fs,
-                                        target_fs)
+        differing = differing_variables(
+            source_dirname,
+            target_dirname,
+            src.fs,
+            target_fs,
+            client=dask_utils.get_client() if distributed else None)
         warn_absent(source_dirname, src.fs)
     except Exception as err:
         return _failure(IMMUTABLE, err)
@@ -1097,7 +1133,7 @@ def check_partitions(
         value comparison alone cannot detect their absence.
     """
     return _merge((
-        check_immutable(src, target, target_fs),
+        check_immutable(src, target, target_fs, distributed=distributed),
         _run(_check_one,
              _selection(src, filters, selected_partitions),
              npartitions=npartitions,
@@ -1105,7 +1141,8 @@ def check_partitions(
              source=src.partition_properties.dir,
              target=target,
              source_fs=src.fs,
-             target_fs=target_fs),
+             target_fs=target_fs,
+             parallel=distributed),
     ))
 
 

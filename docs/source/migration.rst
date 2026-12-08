@@ -215,15 +215,15 @@ makes it important to verify migrated data before removing the source.
 Verifying migrated data
 -----------------------
 
-:py:func:`zcollection.migration.check` compares the source and target
-collections to verify that the migration preserved their contents.
-
-It reads every value of every selected variable on both sides and
-compares:
+:py:func:`zcollection.migration.check` verifies that the selected
+partitions match in the source and target collections. It checks these
+properties variable by variable.
 
 - Data values and masks.
 - Variable attributes and fill values.
 - Dimensions and chunking.
+
+With Dask, ``npartitions`` limits how many partitions are checked at once.
 
 The check must be called explicitly; migration does not run it
 automatically.

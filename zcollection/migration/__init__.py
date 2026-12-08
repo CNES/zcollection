@@ -168,6 +168,9 @@ def check(
     """Compare a collection with its migrated copy.
 
     All values in the selected partitions are compared, including masks.
+    Each comparison reads one variable from the source and its copy from
+    the target. With Dask, variable comparisons within a partition can run
+    concurrently. Progress is reported by partition.
 
     Args:
         source: The path to the collection that was copied.

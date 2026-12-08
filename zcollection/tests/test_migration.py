@@ -30,6 +30,7 @@ import logging
 import pathlib
 import shutil
 import warnings
+import weakref
 import zipfile
 
 import fsspec
@@ -864,7 +865,9 @@ def test_prune_removes_a_migrated_partition_and_refuses_the_others(
 
 
 @pytest.mark.parametrize('fs', ['local_fs', 's3_fs'])
-def test_check_reads_every_value_as_equal(fs, request, deprecated) -> None:
+@pytest.mark.parametrize('distributed', [False, True])
+def test_check_reads_every_value_as_equal(fs, request, deprecated,
+                                          distributed) -> None:
     """Reading the copy returns the same values as the source."""
     tested_fs = request.getfixturevalue(fs)
     source, target = place(deprecated, tested_fs)
@@ -874,15 +877,50 @@ def test_check_reads_every_value_as_equal(fs, request, deprecated) -> None:
             target_filesystem=tested_fs.fs,
             distributed=False)
 
+    if distributed:
+        request.getfixturevalue('dask_client')
     outcome = check(source,
                     target,
                     source_filesystem=tested_fs.fs,
                     target_filesystem=tested_fs.fs,
-                    distributed=False)
+                    npartitions=1,
+                    distributed=distributed)
 
     assert outcome.done == PARTITIONS
     assert outcome.skipped == ()
     assert outcome.failed == ()
+
+
+def test_check_releases_arrays_before_reading_the_next_variable(
+        deprecated, tmp_path, monkeypatch) -> None:
+    """Sequential reads retain just the source and target of one variable."""
+    target = str(tmp_path / 'target')
+    partition = PARTITIONS[0]
+    migrate(deprecated, target, distributed=False)
+
+    names = sorted(
+        store.open_group(local, fs_utils.join_path(target, partition)))
+    reads: list[str] = []
+    held: list[weakref.ReferenceType[numpy.ndarray]] = []
+    read = zarr.Array.__getitem__
+
+    def track_read(array, selection):
+        if reads and array.basename != reads[-1]:
+            assert all(ref() is None for ref in held)
+            held.clear()
+        values = read(array, selection)
+        held.append(weakref.ref(values))
+        reads.append(array.basename)
+        return values
+
+    monkeypatch.setattr(zarr.Array, '__getitem__', track_read)
+    outcome = check(deprecated,
+                    target,
+                    selected_partitions=(partition, ),
+                    distributed=False)
+
+    assert outcome.done == (partition, )
+    assert reads == [name for name in names for _ in range(2)]
 
 
 def test_check_names_the_variables_the_target_changed(deprecated,
@@ -1087,7 +1125,9 @@ def test_a_view_migrates_keeping_the_path_it_references(
         local, deprecated)
 
 
-def test_check_compares_the_immutable_variables(deprecated, tmp_path) -> None:
+@pytest.mark.parametrize('distributed', [False, True])
+def test_check_compares_the_immutable_variables(deprecated, tmp_path, request,
+                                                distributed) -> None:
     """The immutable group is compared, and its differences are reported.
 
     Nothing else in a migration reads the copy of an immutable variable: it
@@ -1098,7 +1138,9 @@ def test_check_compares_the_immutable_variables(deprecated, tmp_path) -> None:
     target = str(tmp_path / 'target')
     migrate(deprecated, target, distributed=False)
 
-    outcome = check(deprecated, target, distributed=False)
+    if distributed:
+        request.getfixturevalue('dask_client')
+    outcome = check(deprecated, target, distributed=distributed)
     assert outcome.done == (collection.IMMUTABLE, *PARTITIONS)
     assert not outcome.failed
 
@@ -1108,7 +1150,7 @@ def test_check_compares_the_immutable_variables(deprecated, tmp_path) -> None:
                              mode='r+')
     array[...] = reference.pixel_values() + 1
 
-    outcome = check(deprecated, target, distributed=False)
+    outcome = check(deprecated, target, distributed=distributed)
     assert outcome.failed == ((collection.IMMUTABLE, 'pixel'), )
     assert outcome.done == PARTITIONS
 
@@ -1199,6 +1241,39 @@ def test_a_chunk_holding_nothing_but_the_fill_value_is_not_written(
     numpy.testing.assert_array_equal(
         numpy.ma.getdata(values),
         numpy.ma.getdata(source.variables['masked'].values))
+
+
+def test_check_accepts_a_migrated_float32_variable_masked_by_nan(
+        deprecated, tmp_path) -> None:
+    """The Zarr 2 fill value and the Zarr 3 attribute decode to float32."""
+    dtype = numpy.dtype('float32')
+    config = read_config(local, deprecated)
+    variable = next(item for item in config['dataset']['variables']
+                    if item['name'] == 'masked')
+    variable.update(dtype=dtype.str, fill_value='NaN')
+    write_config(local, deprecated, config)
+
+    for partition in PARTITIONS:
+        path = fs_utils.join_path(deprecated, partition)
+        group = zarr.open_group(path, mode='r+', zarr_format=2)
+        original = group['masked']
+        assert isinstance(original, zarr.Array)
+        array = group.create_array('masked',
+                                   shape=original.shape,
+                                   chunks=original.chunks,
+                                   dtype=dtype,
+                                   fill_value=numpy.nan,
+                                   attributes=dict(original.attrs),
+                                   config={'write_empty_chunks': True},
+                                   overwrite=True)
+        array[...] = numpy.nan
+        zarr.consolidate_metadata(path, zarr_format=2)
+
+    target = str(tmp_path / 'target')
+    assert migrate(deprecated, target, distributed=False).done == PARTITIONS
+    outcome = check(deprecated, target, distributed=False)
+    assert outcome.failed == ()
+    assert outcome.done == PARTITIONS
 
 
 def test_a_status_counts_as_lost_what_neither_collection_holds(
