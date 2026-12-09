@@ -19,8 +19,8 @@ configuration and immutable variables.
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
-from contextlib import nullcontext
+from typing import TYPE_CHECKING, Any, TypeVar
+from contextlib import contextmanager, nullcontext
 import json
 import logging
 import math
@@ -45,7 +45,6 @@ from .. import (
     partitioning,
     storage,
     store,
-    sync,
     view,
 )
 from ..collection import IMMUTABLE
@@ -56,13 +55,16 @@ from ..view.detail import CHECKSUM_FILE, _write_checksum
 from .abc import Outcome, Status
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+    from contextlib import AbstractContextManager
 
     from ..collection import PartitionFilter
     from ..type_hints import NDArray
 
 #: Module logger.
 _LOGGER: logging.Logger = logging.getLogger(__name__)
+
+_T = TypeVar('_T')
 
 #: Metadata filenames used by Zarr 2 and Zarr 3 nodes. Other files
 #: in an array store are chunks.
@@ -195,15 +197,11 @@ def is_complete(fs: fsspec.AbstractFileSystem, dirname: str) -> bool:
     return True
 
 
-def dimension_chunks(
-        arrays: Iterable[tuple[str, zarr.Array]]) -> meta.DimensionType:
-    """Read the chunk size of each dimension in a Zarr group.
+def _validate_chunk_sizes(arrays: Iterable[tuple[str, zarr.Array]]) -> None:
+    """Check that the arrays agree on the chunk size of shared dimensions.
 
     Args:
         arrays: The name and the array of each variable of the group.
-
-    Returns:
-        The chunk size for each dimension.
 
     Raises:
         ValueError: If arrays disagree on the chunk size of a
@@ -219,7 +217,107 @@ def dimension_chunks(
                 raise ValueError(
                     f'The array {name!r} is chunked by {size} along the '
                     f'dimension {dimension!r}, another by {held}.')
-    return chunks
+
+
+def _partition_client(
+    parallel: bool,
+) -> AbstractContextManager[dask.distributed.Client | None]:
+    """Release the worker's thread slot while its child tasks run."""
+    return dask.distributed.worker_client() if parallel else nullcontext()
+
+
+def _copy_variable(
+    name: str,
+    source: zarr.Array,
+    target: str,
+    fs: fsspec.AbstractFileSystem,
+    *,
+    grouped: bool,
+) -> None:
+    """Copy one variable to a group or to a standalone view array."""
+    variable = storage.open_zarr_array(source, name, delayed=grouped)
+    if grouped:
+        chunks = dict(zip(variable.dimensions, source.chunks, strict=True))
+        storage.write_zarr_variable((name, variable),
+                                    target,
+                                    fs,
+                                    chunks=chunks)
+        return
+
+    path = fs_utils.join_path(target, name)
+    store.create_array(fs,
+                       path,
+                       shape=variable.shape,
+                       chunks=source.chunks,
+                       dtype=variable.dtype,
+                       compressor=variable.compressor,
+                       fill_value=variable.fill_value,
+                       filters=variable.filters,
+                       dimensions=variable.dimensions,
+                       attributes=storage.variable_attributes(variable),
+                       overwrite=True,
+                       write_empty_chunks=False)
+    storage.update_zarr_array(path, variable.values, fs)
+
+
+def _run_variable_tasks(
+    task: Callable[..., _T],
+    first: Sequence[Any],
+    *arguments: Sequence[Any],
+    client: dask.distributed.Client | None,
+    **kwargs: Any,
+) -> tuple[_T, ...]:
+    """Run a task per variable and drain submitted work before returning."""
+    if not first:
+        return ()
+    if client is None:
+        return tuple(
+            task(*items, **kwargs)
+            for items in zip(first, *arguments, strict=True))
+
+    futures = client.map(task, first, *arguments, pure=False, **kwargs)
+    try:
+        with client.as_current():
+            return tuple(storage.execute_transaction(client, futures))
+    finally:
+        for future in futures:
+            future.release()
+
+
+def _copy_variables(
+    arrays: Mapping[str, zarr.Array],
+    target: str,
+    fs: fsspec.AbstractFileSystem,
+    *,
+    grouped: bool,
+    client: dask.distributed.Client | None,
+) -> None:
+    """Copy array handles and refresh the caller's view of the destination."""
+    _run_variable_tasks(_copy_variable,
+                        tuple(arrays),
+                        tuple(arrays.values()),
+                        client=client,
+                        target=target,
+                        fs=fs,
+                        grouped=grouped)
+    fs.invalidate_cache(target)
+
+
+@contextmanager
+def _replace_partition(fs: fsspec.AbstractFileSystem,
+                       path: str) -> Iterator[None]:
+    """Remove an incomplete copy before writing and clean up failed writes."""
+    _remove(fs, path)
+    try:
+        yield
+    except BaseException as error:
+        try:
+            fs.invalidate_cache(path)
+            _remove(fs, path)
+        except Exception as cleanup_error:
+            error.add_note(f'Could not remove incomplete partition {path!r}: '
+                           f'{cleanup_error}')
+        raise
 
 
 def copy_group(
@@ -227,89 +325,53 @@ def copy_group(
     target_dirname: str,
     source_fs: fsspec.AbstractFileSystem,
     target_fs: fsspec.AbstractFileSystem,
+    *,
+    client: dask.distributed.Client | None,
 ) -> None:
-    """Copy a Zarr group while preserving its chunk sizes.
+    """Copy a Zarr group while preserving its chunk sizes."""
+    group = store.open_group(source_fs, source_dirname)
+    arrays = _partition_arrays(group)
+    _validate_chunk_sizes(arrays.items())
+    attributes = tuple(meta.Attribute(*item) for item in group.attrs.items())
 
-    Args:
-        source_dirname: The path of the group to read.
-        target_dirname: The destination group path. Any existing group
-            is replaced.
-        source_fs: The file system storing the source group.
-        target_fs: The file system for the destination group.
-
-    Raises:
-        ValueError: If the arrays of the source disagree on the chunk size
-            of a dimension.
-    """
-    zds = storage.open_zarr_group(source_dirname, source_fs, delayed=False)
-
-    # A dataset read from storage has no chunking metadata; the
-    # source arrays provide it.
-    zds.dim_chunks = dimension_chunks(
-        store.open_group(source_fs, source_dirname).arrays())
-
-    _remove(target_fs, target_dirname)
-    store.create_group(target_fs, target_dirname)
-    try:
-        storage.write_zarr_group(zds,
-                                 target_dirname,
-                                 target_fs,
-                                 sync.NoSync(),
-                                 distributed=False)
-    except Exception:
-        _remove(target_fs, target_dirname)
-        raise
+    with _replace_partition(target_fs, target_dirname):
+        store.create_group(target_fs, target_dirname)
+        _copy_variables(arrays,
+                        target_dirname,
+                        target_fs,
+                        grouped=True,
+                        client=client)
+        storage.write_group_metadata(attributes, arrays, target_dirname,
+                                     target_fs)
 
 
-def copy_arrays(
+def copy_view_partition(
     source_dirname: str,
     target_dirname: str,
     source_fs: fsspec.AbstractFileSystem,
     target_fs: fsspec.AbstractFileSystem,
     names: Sequence[str],
+    *,
+    target_base: str,
+    view_ref: collection.Collection,
+    client: dask.distributed.Client | None,
 ) -> None:
-    """Copy the Zarr arrays of one view partition.
-
-    Args:
-        source_dirname: The path of the partition to read.
-        target_dirname: The destination partition path. Any existing
-            partition is replaced.
-        source_fs: The file system the source is held on.
-        target_fs: The file system the target is held on.
-        names: Names of the variables defined by the view.
-
-    Raises:
-        ValueError: If the arrays of the source disagree on the chunk size
-            of a dimension.
-    """
-    arrays: dict[str, zarr.Array] = {
-        name:
-        store.open_array(source_fs,
-                         fs_utils.join_path(source_dirname, name),
-                         mode='r')
+    """Copy the arrays of a view partition and then write its checksum."""
+    arrays = {
+        name: store.open_array(source_fs,
+                               fs_utils.join_path(source_dirname, name))
         for name in names
     }
-    chunks: meta.DimensionType = dimension_chunks(arrays.items())
+    _validate_chunk_sizes(arrays.items())
 
-    _remove(target_fs, target_dirname)
-    for name, array in arrays.items():
-        variable = storage.open_zarr_array(array, name, delayed=False)
-        path = fs_utils.join_path(target_dirname, name)
-        store.create_array(target_fs,
-                           path,
-                           shape=variable.shape,
-                           chunks=tuple(chunks[dimension]
-                                        for dimension in variable.dimensions),
-                           dtype=variable.dtype,
-                           compressor=variable.compressor,
-                           fill_value=variable.fill_value,
-                           filters=variable.filters,
-                           dimensions=variable.dimensions,
-                           attributes=storage.variable_attributes(variable),
-                           overwrite=True,
-                           write_empty_chunks=False)
-        storage.update_zarr_array(path, variable.values, target_fs)
-    target_fs.invalidate_cache(target_dirname)
+    with _replace_partition(target_fs, target_dirname):
+        _copy_variables(arrays,
+                        target_dirname,
+                        target_fs,
+                        grouped=False,
+                        client=client)
+        _write_checksum(target_dirname, target_base, view_ref, target_fs)
+        target_fs.invalidate_cache(target_dirname)
 
 
 def _remove(fs: fsspec.AbstractFileSystem, dirname: str) -> None:
@@ -440,8 +502,8 @@ def warn_absent(dirname: str, fs: fsspec.AbstractFileSystem) -> None:
     """
     short = incomplete_arrays(dirname, fs)
     if short:
-        _LOGGER.warning('%r is short of a chunk for %s', dirname,
-                        ', '.join(short))
+        _LOGGER.warning('%r has fewer stored chunks than expected for %s',
+                        dirname, ', '.join(short))
 
 
 def differing_arrays(
@@ -571,18 +633,13 @@ def differing_variables(
         differing.add('attributes')
 
     names = sorted(source_arrays.keys() & target_arrays.keys())
-    if client is None:
-        differing.update(name for name in names if _variable_differs(
-            name, source_arrays[name], target_arrays[name]))
-    elif names:
-        futures = client.map(_variable_differs,
-                             names, [source_arrays[name] for name in names],
-                             [target_arrays[name] for name in names],
-                             pure=False)
-        results = storage.execute_transaction(client, futures)
-        differing.update(name
-                         for name, differs in zip(names, results, strict=True)
-                         if differs)
+    results = _run_variable_tasks(_variable_differs,
+                                  names,
+                                  [source_arrays[name] for name in names],
+                                  [target_arrays[name] for name in names],
+                                  client=client)
+    differing.update(name for name, differs in zip(names, results, strict=True)
+                     if differs)
     return tuple(sorted(differing))
 
 
@@ -593,6 +650,7 @@ def _migrate_one(
     target: str,
     source_fs: fsspec.AbstractFileSystem,
     target_fs: fsspec.AbstractFileSystem,
+    parallel: bool,
 ) -> Outcome:
     """Copy a source partition to the target.
 
@@ -602,6 +660,7 @@ def _migrate_one(
         target: The directory the target is stored in.
         source_fs: The file system the source is held on.
         target_fs: The file system the target is held on.
+        parallel: Whether to distribute the variable copies with Dask.
 
     Returns:
         An outcome with the partition under ``done`` if copied, under
@@ -613,8 +672,12 @@ def _migrate_one(
         return Outcome((), (partition, ), ())
 
     try:
-        copy_group(fs_utils.join_path(source, partition), target_dirname,
-                   source_fs, target_fs)
+        with _partition_client(parallel) as client:
+            copy_group(fs_utils.join_path(source, partition),
+                       target_dirname,
+                       source_fs,
+                       target_fs,
+                       client=client)
     except Exception as err:
         return _failure(partition, err)
     return Outcome((partition, ), (), ())
@@ -650,10 +713,7 @@ def _check_one(
 
     source_dirname = fs_utils.join_path(source, partition)
     try:
-        # Let other tasks use this worker's slot while the comparisons run.
-        context = dask.distributed.worker_client(
-        ) if parallel else nullcontext()
-        with context as client:
+        with _partition_client(parallel) as client:
             differing = differing_variables(source_dirname,
                                             target_dirname,
                                             source_fs,
@@ -760,6 +820,7 @@ def _migrate_view_one(
     target_fs: fsspec.AbstractFileSystem,
     names: Sequence[str],
     view_ref: collection.Collection,
+    parallel: bool,
 ) -> Outcome:
     """Copy one view partition to the target.
 
@@ -774,6 +835,7 @@ def _migrate_view_one(
         target_fs: The file system the target is held on.
         names: The variables the view declares.
         view_ref: The collection the target view references.
+        parallel: Whether to distribute the variable copies with Dask.
 
     Returns:
         An outcome with the partition under ``done`` if copied, under
@@ -785,9 +847,15 @@ def _migrate_view_one(
         return Outcome((), (partition, ), ())
 
     try:
-        copy_arrays(fs_utils.join_path(source, partition), target_dirname,
-                    source_fs, target_fs, names)
-        _write_checksum(target_dirname, target, view_ref, target_fs)
+        with _partition_client(parallel) as client:
+            copy_view_partition(fs_utils.join_path(source, partition),
+                                target_dirname,
+                                source_fs,
+                                target_fs,
+                                names,
+                                target_base=target,
+                                view_ref=view_ref,
+                                client=client)
     except Exception as err:
         return _failure(partition, err)
     return Outcome((partition, ), (), ())
@@ -970,7 +1038,8 @@ def migrate_partitions(
                 source=src.partition_properties.dir,
                 target=target,
                 source_fs=src.fs,
-                target_fs=target_fs)
+                target_fs=target_fs,
+                parallel=distributed)
 
 
 def migrate_collection(
@@ -1001,7 +1070,7 @@ def migrate_collection(
         A combined outcome for immutable variables and partitions.
     """
     return _merge((
-        migrate_immutable(src, target, target_fs),
+        migrate_immutable(src, target, target_fs, distributed=distributed),
         migrate_partitions(src,
                            target,
                            target_fs,
@@ -1016,6 +1085,8 @@ def migrate_immutable(
     src: collection.ReadOnlyCollection,
     target: str,
     target_fs: fsspec.AbstractFileSystem,
+    *,
+    distributed: bool,
 ) -> Outcome:
     """Copy the immutable variables of a collection into the target.
 
@@ -1023,6 +1094,7 @@ def migrate_immutable(
         src: The source collection.
         target: The directory the target is stored in.
         target_fs: The file system the target is held on.
+        distributed: Whether to distribute the variable copies with Dask.
 
     Returns:
         ``.immutable`` under ``done`` when it was written, under
@@ -1045,7 +1117,11 @@ def migrate_immutable(
         return Outcome((), (IMMUTABLE, ), ())
 
     try:
-        copy_group(source_dirname, target_dirname, src.fs, target_fs)
+        copy_group(source_dirname,
+                   target_dirname,
+                   src.fs,
+                   target_fs,
+                   client=dask_utils.get_client() if distributed else None)
     except Exception as err:
         return _failure(IMMUTABLE, err)
     return Outcome((IMMUTABLE, ), (), ())
@@ -1227,7 +1303,8 @@ def migrate_view_partitions(
                 source_fs=source_fs,
                 target_fs=target_fs,
                 names=names,
-                view_ref=view_ref)
+                view_ref=view_ref,
+                parallel=distributed)
 
 
 def check_view_partitions(

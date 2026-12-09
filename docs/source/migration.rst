@@ -67,7 +67,7 @@ To migrate a collection:
 The first call creates the target collection using the configuration
 of the source.
 
-Each partition is read, decoded, and written again in Zarr 3 format.
+Each partition is copied variable by variable into Zarr 3.
 The migration preserves:
 
 - Variable dimensions, attributes, and fill values.
@@ -158,8 +158,9 @@ not already present and complete in the target.
 Resuming an interrupted migration
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Migration can be safely resumed by calling ``migrate`` again with the
-same source and target.
+To resume a migration, call ``migrate`` again with the same source and
+target. If a Dask worker was lost during the migration, stop the workers
+from the interrupted run before starting the retry.
 
 Partitions already complete in the target are skipped. To identify them,
 a subsequent call lists the source partitions and reads the metadata of
@@ -168,9 +169,6 @@ their corresponding partitions in the target.
 A partition left partially written has no consolidated metadata.
 It is therefore considered missing and is rewritten in full by the
 next migration attempt.
-
-No special recovery procedure is required after an interruption:
-simply run ``migrate`` again.
 
 You can migrate, check, and prune successive batches independently.
 Processing a batch through all three steps before moving to the next
@@ -236,7 +234,7 @@ For example, to verify the partitions of 2014:
         '/data/mycollection', '/data/mycollection.v3', filters='year == 2014'
     )
 
-    assert not outcome.failed
+    assert not outcome.failed and not outcome.skipped
 
 The result contains three attributes:
 
@@ -276,9 +274,9 @@ present, it logs a warning identifying the affected array.
 Removing migrated partitions
 ----------------------------
 
-Once a batch has been migrated and verified, use
-:py:func:`zcollection.migration.prune` to remove its partitions from
-the source collection.
+Before removing the source partitions in a batch, confirm that every
+expected partition appears in the ``done`` result of ``check``. Then use
+:py:func:`zcollection.migration.prune` to remove the source partitions.
 
 .. code-block:: python
 

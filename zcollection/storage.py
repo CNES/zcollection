@@ -184,25 +184,27 @@ def write_zarr_variable(
         raise
 
 
-def _write_meta(
-    zds: dataset.Dataset,
+def write_group_metadata(
+    attributes: Iterable[meta.Attribute],
+    names: Iterable[str],
     dirname: str,
     fs: fsspec.AbstractFileSystem,
 ) -> None:
     """Write and consolidate a Zarr group's metadata.
 
     Args:
-        zds: The dataset to process.
+        attributes: The group's attributes.
+        names: The variable names expected in the group.
         dirname: The Zarr dataset directory.
         fs: The file system containing the dataset.
 
     Raises:
         OSError: If the group is missing any variable from the dataset.
     """
-    attrs = collections.OrderedDict(item.get_config() for item in zds.attrs)
+    attrs = collections.OrderedDict(item.get_config() for item in attributes)
     store.write_group_attributes(fs, dirname, attrs)
     group: zarr.Group = store.consolidate(fs, dirname)
-    missing: set[str] = set(zds.variables) - set(group)
+    missing: set[str] = set(names) - set(group)
     if missing:
         raise OSError(f'{dirname!r} does not hold the variables written to '
                       f'it: {", ".join(sorted(missing))}')
@@ -260,7 +262,7 @@ def write_zarr_group(
                     block_size_limit=zds.block_size_limit,
                 ) for item in zds.variables.items())
 
-        _write_meta(zds, dirname, fs)
+        write_group_metadata(zds.attrs, zds.variables, dirname, fs)
 
 
 def write_dataset(
@@ -299,7 +301,7 @@ def write_dataset(
         for item in zds.variables.items():
             write_zarr_variable(item, dirname, fs, **kwargs)
 
-    _write_meta(zds, dirname, fs)
+    write_group_metadata(zds.attrs, zds.variables, dirname, fs)
 
 
 def write_zarr_group_missing(

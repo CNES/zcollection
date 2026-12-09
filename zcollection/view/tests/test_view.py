@@ -440,9 +440,10 @@ def test_view(  # noqa: PLR0915
     assert ds1 is None
     zview.drop_variable('var3', distributed=distributed)
 
+    synced = zview.sync(distributed=distributed)
     assert tuple(
         str(pathlib.Path(item))
-        for item in zview.partitions(filters=zview.sync())) == (str(
+        for item in zview.partitions(filters=synced)) == (str(
             tested_fs.view.joinpath('year=2000', 'month=01', 'day=13')), )
 
     with pytest.raises(ValueError, match=r'zarr view not found at path .*'):
@@ -719,7 +720,16 @@ def test_view_overlap(
     """Test updates with overlap and trimming, followed by map_overlap."""
     tested_fs = request.getfixturevalue(arg)
 
-    create_test_collection(tested_fs)
+    # Three dates cover both edges and a partition with two neighbors.
+    data = next(create_test_dataset()).isel({'num_lines': slice(0, 3)})
+    reference = convenience.create_collection(
+        'time',
+        data,
+        partitioning.Date(('time', ), 'D'),
+        str(tested_fs.collection),
+        filesystem=tested_fs.fs,
+    )
+    reference.insert(data)
     zview = convenience.create_view(str(tested_fs.view),
                                     view.ViewReference(
                                         str(tested_fs.collection),
@@ -742,37 +752,38 @@ def test_view_overlap(
             zds = zds.isel({partition_info.dimension: partition_info.indices})
         return {varname: zds.variables['var1'].values * 1 + 5}
 
+    def assert_updated_values() -> None:
+        zds = zview.load(selected_variables=('var1', 'var3'))
+        assert zds is not None
+        zds = zds.compute()
+        numpy.testing.assert_array_equal(zds['var3'].values,
+                                         zds['var1'].values + 5)
+
     zview.update(
         update,  # type: ignore[arg-type]
         'var3',
         depth=1,
+        variables=('var3', ),
         trim_result=False)
-    zds = zview.load()
-    assert zds is not None
-    numpy.testing.assert_array_equal(zds['var3'].values,
-                                     zds['var1'].values + 5)
+    assert_updated_values()
 
     zview.update(
         update,  # type: ignore[arg-type]
         'var3',
         depth=1,
         trim=False,
+        variables=('var3', ),
         trim_result=True)
-    zds = zview.load()
-    assert zds is not None
-    numpy.testing.assert_array_equal(zds['var3'].values,
-                                     zds['var1'].values + 5)
+    assert_updated_values()
 
     zview.update(
         update,  # type: ignore[arg-type]
         'var3',
         depth=1,
+        variables=('var3', ),
         trim_result=False,
         selected_variables=('var1', ))
-    zds = zview.load()
-    assert zds is not None
-    numpy.testing.assert_array_equal(zds['var3'].values,
-                                     zds['var1'].values + 5)
+    assert_updated_values()
 
     def map_func(_, partition_info: PartitionInfo):
         """Map function used for this test."""
@@ -784,7 +795,7 @@ def test_view_overlap(
         depth=1,
     ).compute()
 
-    assert len(indexers) == len(tuple(zview.partitions()))
+    assert len(indexers) == len(tuple(zview.partitions())) == 3
     assert all(info.dimension == 'num_lines' for _, info in indexers)
 
 
@@ -878,25 +889,25 @@ def test_view_sync(
     zcol = convenience.open_collection(str(tested_fs.collection),
                                        filesystem=tested_fs.fs,
                                        mode='w')
-    zds = zcol.load(filters=lambda keys: keys['year'] == 2000 and keys['month']
-                    == 1 and keys['day'] == 16)
-    assert zds is not None
+    dimensions, _ = zcol.dimensions_properties()
     dates = numpy.arange(numpy.datetime64('2000-01-16'),
                          numpy.datetime64('2000-01-16T23:59:59'),
                          numpy.timedelta64(1, 'h'))
     zds = make_dataset(
         dates.astype('M8[ns]'),
-        numpy.ones((len(dates), zds.dimensions['num_pixels']),
-                   dtype=numpy.int64))
-    zcol.insert(zds)
+        numpy.ones((len(dates), dimensions['num_pixels']), dtype=numpy.int64))
+    zcol.insert(zds, distributed=distributed)
 
     zview = convenience.open_view(str(tested_fs.view), filesystem=tested_fs.fs)
     assert zview is not None
     assert zview.is_synced(distributed=distributed) is False
     zview.sync(filters='day >= 16', distributed=distributed)
-    zds = zview.load(distributed=distributed)
+    zds = zview.load(selected_variables=('time', ), distributed=distributed)
     assert zds is not None
-    assert numpy.array_equal(zds['time'].values, zcol.load()['time'].values)
+    expected = zcol.load(selected_variables=('time', ),
+                         distributed=distributed)
+    assert expected is not None
+    assert numpy.array_equal(zds['time'].values, expected['time'].values)
 
 
 @pytest.mark.parametrize('fs', ['local_fs', 's3_fs'])

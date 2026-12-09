@@ -57,6 +57,9 @@ def migrate(
     and immutable variables. The first call creates the target using the
     source configuration.
 
+    Each partition is copied variable by variable. With Dask, variable
+    copies within a partition can run concurrently.
+
     Args:
         source: The path to the collection to copy.
         target: The path to the collection to write.
@@ -303,6 +306,9 @@ def migrate_view(
     The source remains unchanged, including its variables, configuration
     and checksums. The target recalculates each copied partition's
     checksum from its reference collection.
+
+    Each partition is copied variable by variable. With Dask, variable
+    copies within a partition can run concurrently.
 
     Args:
         source: The path to the view to copy.

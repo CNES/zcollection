@@ -221,7 +221,7 @@ def test_write_zarr_group(
     assert other.metadata() == zds.metadata()
 
 
-def test_write_meta_checks_the_group_holds_the_variables(
+def test_write_group_metadata_checks_the_group_holds_the_variables(
         local_fs,  # noqa: F811
 ) -> None:
     """A group that lists none of the variables written to it is an error."""
@@ -229,10 +229,9 @@ def test_write_meta_checks_the_group_holds_the_variables(
     path = str(local_fs.root)
     store.create_group(local_fs.fs, path)
 
-    #: pylint: disable=protected-access
     with pytest.raises(OSError, match='does not hold the variables'):
-        storage._write_meta(zds, path, local_fs.fs)
-    #: pylint: enable=protected-access
+        storage.write_group_metadata(zds.attrs, zds.variables, path,
+                                     local_fs.fs)
 
 
 @pytest.mark.parametrize(('chunks', 'chunks_expected'), [

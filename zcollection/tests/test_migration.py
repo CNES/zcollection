@@ -565,19 +565,23 @@ def test_byte_string_migration_has_one_preflight_diagnostic(
     assert check(deprecated, target, distributed=False).done == PARTITIONS
 
 
-@pytest.mark.parametrize('fs', ['local_fs', 's3_fs'])
-def test_the_values_of_every_variable_survive_the_copy(fs, request,
-                                                       deprecated) -> None:
+@pytest.mark.parametrize(('fs', 'distributed'), [('local_fs', False),
+                                                 ('s3_fs', True)])
+def test_the_values_of_every_variable_survive_the_copy(fs, request, deprecated,
+                                                       distributed) -> None:
     """The target holds the values, the masks and the attributes of the
     source."""
     tested_fs = request.getfixturevalue(fs)
     source, target = place(deprecated, tested_fs)
 
+    if distributed:
+        request.getfixturevalue('dask_client')
     outcome = migrate(source,
                       target,
                       source_filesystem=tested_fs.fs,
                       target_filesystem=tested_fs.fs,
-                      distributed=False)
+                      npartitions=1,
+                      distributed=distributed)
 
     assert outcome.done == PARTITIONS
     assert outcome.skipped == ()
@@ -833,6 +837,64 @@ def test_a_partition_that_raises_does_not_stop_the_run(
     assert status(deprecated, target).missing == (PARTITIONS[1], )
 
 
+def test_parallel_migration_retries_a_partition_after_a_variable_write_fails(
+        deprecated,
+        tmp_path,
+        dask_client,  # noqa: F811
+) -> None:
+    """A child task failure leaves the partition ready to be copied again."""
+    partition = PARTITIONS[0]
+    target = str(tmp_path / 'target')
+    chunk = pathlib.Path(deprecated, partition, 'plain', '0')
+    original = chunk.read_bytes()
+    chunk.write_bytes(b'\x00')
+
+    def copy_partition() -> migration.Outcome:
+        return migrate(deprecated,
+                       target,
+                       selected_partitions=(partition, ),
+                       npartitions=1)
+
+    outcome = copy_partition()
+
+    assert tuple(name for name, _ in outcome.failed) == (partition, )
+    assert "while writing the variable 'plain'" in outcome.failed[0][1]
+    assert not pathlib.Path(target, partition).exists()
+
+    chunk.write_bytes(original)
+    assert copy_partition().done == (partition, )
+
+
+def test_a_failed_view_checksum_does_not_leave_a_complete_partition(
+        deprecated_view, tmp_path, monkeypatch) -> None:
+    """A view partition can be retried after a failure writing its checksum."""
+    partition = PARTITIONS[0]
+    target = tmp_path / 'target'
+
+    def write_incomplete_checksum(path, _base, _view_ref, fs):
+        store.create_array(fs,
+                           fs_utils.join_path(path, '.checksum'),
+                           shape=(1, ),
+                           dtype=numpy.dtype('uint8'))
+        raise OSError('injected checksum write failure')
+
+    def copy_partition() -> migration.Outcome:
+        return migrate_view(deprecated_view,
+                            str(target),
+                            selected_partitions=(partition, ),
+                            distributed=False)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(migration.detail, '_write_checksum',
+                      write_incomplete_checksum)
+        outcome = copy_partition()
+
+    assert tuple(name for name, _ in outcome.failed) == (partition, )
+    assert 'injected checksum write failure' in outcome.failed[0][1]
+    assert not (target / partition).exists()
+    assert copy_partition().done == (partition, )
+
+
 @pytest.mark.parametrize('fs', ['local_fs', 's3_fs'])
 def test_prune_removes_a_migrated_partition_and_refuses_the_others(
         fs, request, deprecated) -> None:
@@ -991,24 +1053,39 @@ def test_the_immutable_variables_are_copied(fs, request, deprecated) -> None:
     assert again.done == ()
 
 
-def test_the_chunking_of_the_source_is_preserved(deprecated, tmp_path) -> None:
-    """A source chunked smaller than its shape keeps its chunking in the
-    target."""
-    for name in PARTITIONS:
-        rechunk(fs_utils.join_path(deprecated, name), SOURCE_CHUNKS)
+def test_collection_migration_reads_and_preserves_source_chunks(
+        deprecated, tmp_path, monkeypatch) -> None:
+    """A multi-chunk variable is copied without loading the entire array."""
+    partition = PARTITIONS[0]
     target = str(tmp_path / 'target')
+    rechunk(fs_utils.join_path(deprecated, partition), SOURCE_CHUNKS)
+    read_sizes: list[int] = []
+    read = zarr.Array.__getitem__
 
-    migrate(deprecated, target, distributed=False)
+    def record_read(array, selection):
+        values = read(array, selection)
+        if array.basename == 'plain' and array.metadata.zarr_format == 2:
+            read_sizes.append(values.size)
+        return values
 
-    local = fs_utils.get_fs('file')
-    partition = fs_utils.join_path(target, PARTITIONS[0])
-    assert store.open_array(
-        local, fs_utils.join_path(partition, 'grid'),
-        mode='r').chunks == (SOURCE_CHUNKS[reference.DIMENSION],
-                             SOURCE_CHUNKS[reference.IMMUTABLE_DIMENSION])
-    assert store.open_array(
-        local, fs_utils.join_path(partition, 'time'),
-        mode='r').chunks == (SOURCE_CHUNKS[reference.DIMENSION], )
+    monkeypatch.setattr(zarr.Array, '__getitem__', record_read)
+    outcome = migrate(deprecated,
+                      target,
+                      selected_partitions=(partition, ),
+                      distributed=False)
+
+    assert outcome.done == (partition, )
+    assert max(read_sizes, default=0) == SOURCE_CHUNKS[reference.DIMENSION]
+    group = store.open_group(local, fs_utils.join_path(target, partition))
+    expected = {
+        'grid': (SOURCE_CHUNKS[reference.DIMENSION],
+                 SOURCE_CHUNKS[reference.IMMUTABLE_DIMENSION]),
+        'time': (SOURCE_CHUNKS[reference.DIMENSION], ),
+    }
+    assert {
+        name: array.chunks
+        for name, array in group.arrays() if name in expected
+    } == expected
 
 
 def test_variables_that_disagree_on_a_chunk_size_are_reported_failed(
@@ -1066,9 +1143,11 @@ def test_a_migration_reads_and_writes_on_two_filesystems(deprecated) -> None:
             memory.rm(target, recursive=True)
 
 
-@pytest.mark.parametrize('fs', ['local_fs', 's3_fs'])
+@pytest.mark.parametrize(('fs', 'distributed'), [('local_fs', True),
+                                                 ('s3_fs', False)])
 def test_a_view_migrates_and_keeps_its_checksum(fs, request, deprecated,
-                                                deprecated_view) -> None:
+                                                deprecated_view,
+                                                distributed) -> None:
     """The migrated view points at the reference and holds its checksum."""
     tested_fs = request.getfixturevalue(fs)
     source, target = place(deprecated, tested_fs)
@@ -1083,12 +1162,15 @@ def test_a_view_migrates_and_keeps_its_checksum(fs, request, deprecated,
             source_filesystem=tested_fs.fs,
             target_filesystem=tested_fs.fs,
             distributed=False)
+    if distributed:
+        request.getfixturevalue('dask_client')
     outcome = migrate_view(view_source,
                            view_target,
                            reference=target,
                            source_filesystem=tested_fs.fs,
                            target_filesystem=tested_fs.fs,
-                           distributed=False)
+                           npartitions=1,
+                           distributed=distributed)
 
     assert outcome.done == PARTITIONS
 
