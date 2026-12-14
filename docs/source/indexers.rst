@@ -1,5 +1,5 @@
-Indexers
-========
+Indexing and selecting rows
+===========================
 
 An indexer lets you find rows in a collection without reading every
 partition. It records groups of consecutive rows and their associated

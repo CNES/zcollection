@@ -9,6 +9,8 @@ Each line has five pixels, with a longitude and a sea surface height
 measurement at each pixel.
 
 
+.. _getting-started-schema:
+
 Defining the schema
 -------------------
 
@@ -25,7 +27,7 @@ the variables, their data types, dimensions, and how their values are stored.
 
     schema = meta.DatasetSchema(
         dimensions=(
-            meta.Dimension('num_lines', -1),
+            meta.Dimension('num_lines', -1, chunks=10),
             meta.Dimension('num_pixels', 5),
         ),
         variables=(
@@ -61,13 +63,34 @@ collection's lifetime:
 
 Dimensions
     ``num_lines`` is the dimension along which the collection is partitioned.
-    Its size is set to ``-1`` because it grows as new measurements are added.
-    All other dimensions have fixed sizes, and inserted datasets must
-    respect them.
+    Its size is set to ``-1`` because the number of lines can vary from
+    one partition to another. All other dimensions have fixed sizes, and
+    inserted datasets must respect them.
 
-    The ``lon`` variable depends only on ``num_pixels``. Its values are
+    The ``lon`` variable spans only ``num_pixels``. Its values are
     therefore identical across partitions and are stored only once.
     See :doc:`index` for an example of the resulting storage layout.
+
+Chunk sizes
+    Zarr stores arrays in chunks that can be read and written individually.
+    The ``chunks`` parameter of a dimension sets the chunk size along that
+    dimension for every variable that uses it.
+
+    Here, ``ssh`` has a chunk shape of ``(10, 5)``: each chunk covers up
+    to 10 lines and all five pixels. The default, ``-1``, uses the full
+    length of the dimension in each stored array, as for ``num_pixels``.
+    Chunks never span partitions.
+
+    Smaller chunks can reduce the amount of data read for a small
+    selection, but increase the number of chunks to store. Larger chunks
+    can reduce storage requests when reading large amounts of data.
+
+    When data is loaded lazily as Dask arrays, the Dask chunks follow the
+    stored Zarr chunks. A collection created from a dataset with
+    :py:func:`~zcollection.create_collection` uses ``-1`` for every
+    dimension.
+
+    The declared size and chunk size of a dimension are fixed.
 
 ``fill_value``
     Represents missing measurements, expressed in the variable's units.
@@ -299,36 +322,24 @@ Where to go next
 ----------------
 
 :doc:`partitioning`
-    Explore date and sequence partitioning, resolution choices, and their
-    implications.
+    Choose how a collection is divided into partitions.
 
 :doc:`inserting`
-    Learn how to replace or merge data in existing partitions and perform
-    insertions using Dask.
-
-:doc:`computing`
-    Apply functions to partitions, with or without data from neighboring
-    partitions.
-
-:doc:`updating`
-    Update variables using computed values or data from another dataset.
-
-:doc:`managing`
-    Add and remove variables, and remove partitions.
-
-:doc:`failures`
-    Understand how partition failures are reported and how to retry
-    failed operations.
-
-:doc:`auto_examples/ex_collection`
-    Follow a collection from creation to mapping: loading, filtering,
-    adding, updating and removing variables.
-
-:doc:`auto_examples/ex_view`
-    Create views to store variables derived from an existing collection.
+    Insert new data, or replace or merge data in existing partitions.
 
 :doc:`indexers`
-    Find and load rows by the values of one or more variables.
+    Find and load rows by variable values or by geographic area, without
+    reading every partition.
 
-:doc:`auto_examples/ex_without_dask`
-    Read and write collections without a Dask cluster.
+:doc:`computing`
+    Apply functions to partitions, with or without neighboring data.
+
+:doc:`updating`
+    Update variables using computed values or values from another dataset.
+
+:doc:`managing`
+    Add and remove dimensions and variables.
+
+:doc:`auto_examples/index`
+    Explore complete examples, including how to store derived variables
+    with :doc:`views <auto_examples/ex_view>`.

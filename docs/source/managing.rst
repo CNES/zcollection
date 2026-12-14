@@ -1,12 +1,17 @@
-Managing variables and partitions
+Managing dimensions and variables
 =================================
 
-ZCollection provides methods to manage variables and partitions in an
-existing collection:
+You can change the schema of an existing collection by adding or
+removing dimensions and variables:
 
-- :py:meth:`~zcollection.collection.Collection.add_variable` adds a variable.
-- :py:meth:`~zcollection.collection.Collection.drop_variable` removes a variable.
-- :py:meth:`~zcollection.collection.Collection.drop_partitions` removes partitions.
+- :py:meth:`~zcollection.collection.Collection.add_dimension` declares a
+  dimension.
+- :py:meth:`~zcollection.collection.Collection.add_variable` adds a
+  variable.
+- :py:meth:`~zcollection.collection.Collection.drop_variable` removes a
+  variable.
+- :py:meth:`~zcollection.collection.Collection.drop_dimension` removes a
+  dimension.
 
 The following examples use nine daily measurements divided into three
 segments containing three, two, and four samples.
@@ -49,12 +54,34 @@ segments containing three, two, and four samples.
     list(collection.partitions(relative=True))
 
 
+Adding a dimension
+------------------
+
+:py:meth:`~zcollection.collection.Collection.add_dimension` declares a
+new dimension in the collection's configuration. It does not modify any
+partition.
+
+Choose a unique name and a fixed size for the dimension. You can also
+specify its chunk size; see :ref:`getting-started-schema`.
+
+For example, declare a ``band`` dimension of size 4 with a chunk size
+of 2:
+
+.. jupyter-execute::
+
+    collection.add_dimension(meta.Dimension('band', 4, chunks=2))
+    collection.metadata.dimensions['band']
+
+
 Adding a variable
 -----------------
 
 :py:meth:`~zcollection.collection.Collection.add_variable` adds a variable
 to the collection's schema and creates its array, initialized with its
 fill value.
+
+The new variable must have a unique name and use only dimensions
+declared by the collection.
 
 Where the array is stored depends on the variable's dimensions:
 
@@ -63,34 +90,29 @@ Where the array is stored depends on the variable's dimensions:
 - Variables without the partitioned dimension are immutable and stored
   only once, in the ``.immutable`` directory.
 
-For example, add a ``quality`` flag to every sample, initially set
-to ``-1``:
+Add a ``quality`` variable using the new ``band`` dimension, with one
+flag per sample and band and a fill value of ``-1``:
 
 .. jupyter-execute::
 
     collection.add_variable(
         meta.VariableSchema(
-            'quality', 'int8', dimensions=('sample',), fill_value=-1
+            'quality', 'int8', dimensions=('sample', 'band'), fill_value=-1
         ),
         distributed=False,
     )
     loaded = collection.load(
         selected_variables=('quality',), delayed=False, distributed=False
     )
-    loaded['quality'].values
+    loaded['quality'].shape
 
-When a ``fill_value`` is specified, all values are initially masked
-until data is written to the variable, for example using
-:py:meth:`~zcollection.collection.Collection.update`. See :doc:`updating`
-for details.
+When a ``fill_value`` is specified, all values are initially masked.
+Use :py:meth:`~zcollection.collection.Collection.update` to populate the
+variable; see :doc:`updating` for details.
 
 Without a ``fill_value``, Zarr initializes the array with the default
 value for its data type: zero for numbers, ``False`` for booleans,
 ``NaT`` for dates and durations, and an empty string for strings.
-
-The new variable must have a unique name and use only dimensions
-declared by the collection. Otherwise, ``add_variable`` raises
-``ValueError``.
 
 
 Removing a variable
@@ -110,11 +132,39 @@ For example, remove the ``quality`` variable:
 Variables used by the partitioning scheme cannot be removed.
 
 
+Removing a dimension
+--------------------
+
+:py:meth:`~zcollection.collection.Collection.drop_dimension` removes an
+unused dimension from the collection's configuration. Remove any
+collection variables that use it first. The partitioned dimension cannot
+be removed.
+
+Now that ``quality`` has been removed, remove the ``band`` dimension:
+
+.. jupyter-execute::
+
+    collection.drop_dimension('band')
+    list(collection.metadata.dimensions)
+
+.. note::
+
+   The check for unused dimensions covers only the collection's variables.
+   If a dimension is used by a view, remove the view variables that use
+   it before removing the dimension from the collection. Existing view
+   variables remain readable and updatable after the dimension is removed,
+   but new view variables cannot use it.
+
+
 Managing variables in views
 ---------------------------
 
 Views also provide ``add_variable`` and ``drop_variable`` to manage
 their own variables.
+
+View variables use the dimensions declared by their reference collection.
+After adding a dimension to the collection, reopen the view with
+:py:func:`~zcollection.open_view` before adding a variable that uses it.
 
 Views cannot contain immutable variables: every variable of a view
 must span the partitioned dimension.
@@ -153,66 +203,11 @@ Call ``drop_variable`` again to remove the remaining arrays and
 complete the operation.
 
 
-Removing partitions
--------------------
-
-:py:meth:`~zcollection.collection.Collection.drop_partitions` removes
-partitions from a collection. The following criteria can be combined:
-
-- ``filters`` selects partitions based on their partition keys.
-- ``selected_partitions`` selects partitions by their paths, relative to
-  the collection. An empty iterable selects no partitions.
-- ``timedelta`` selects partitions older than the specified duration,
-  based on timestamps reported by the file system.
-
-Partitions must match all supplied criteria. Omitting all three removes
-all partitions and preserves the collection's configuration and immutable
-variables.
-
-For example, to remove the partition for segment 2, use
-:py:meth:`~zcollection.collection.Collection.partition_path` to build
-its path from the partition key values:
-
-.. jupyter-execute::
-
-    path = collection.partition_path((2,))
-    collection.drop_partitions(selected_partitions=[path], distributed=False)
-
-The remaining partitions can be listed with:
-
-.. jupyter-execute::
-
-    list(collection.partitions(relative=True))
-
-The method returns the paths of the removed partitions, relative to the
-collection. Partitions listed in the index but missing from storage
-are excluded from the returned paths.
-
-See :doc:`failures` for details on how to retry a failed
-``drop_partitions`` operation.
-
-
-File system timestamps
-^^^^^^^^^^^^^^^^^^^^^^
-
-The ``timedelta`` parameter uses the creation time reported by the
-file system for each selected partition directory.
-
-- **S3:** Creation timestamps are not available, so using ``timedelta``
-  raises ``NotImplementedError``.
-- **Local file systems on Linux:** The reported timestamp reflects the
-  last change to the partition directory rather than its actual
-  creation time. Inserting data into a partition, for example, resets
-  its age.
-- **fsspec in-memory file system (``memory://``):** Partition directories
-  have no timestamps, so using ``timedelta`` raises ``FileNotFoundError``.
-
-
 Distributed execution
 ---------------------
 
-By default, ``add_variable``, ``drop_variable``, and
-``drop_partitions`` use Dask (``distributed=True``).
+By default, ``add_variable`` and ``drop_variable`` use Dask
+(``distributed=True``).
 
 Each partition is processed in a separate task, with at most
 ``npartitions`` tasks in progress at once.

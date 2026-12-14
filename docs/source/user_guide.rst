@@ -8,11 +8,6 @@ Start with :doc:`install` and :doc:`getting_started`. The latter walks
 through creating a collection, inserting and reading data, and adding a
 variable.
 
-The remaining pages cover partitioning, inserting, computing on and
-updating data, row selection with indexers, variable and partition
-management, failure handling, progress reporting, partition index
-maintenance, and migration.
-
 .. toctree::
    :maxdepth: 1
    :caption: First steps
@@ -22,15 +17,31 @@ maintenance, and migration.
 
 .. toctree::
    :maxdepth: 1
-   :caption: Guide
+   :caption: Collection management
 
    partitioning
    inserting
-   computing
-   indexers
-   updating
+   removing
    managing
-   failures
-   progress
    partition_index
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Reading and processing data
+
+   indexers
+   computing
+   updating
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Progress and failures
+
+   progress
+   failures
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Migration
+
    migration
