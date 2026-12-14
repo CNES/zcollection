@@ -223,14 +223,13 @@ class View(WritableCollection):
             self._index.add(partitions)
         return written
 
-    def _held_partitions(self) -> frozenset[str]:
+    def _held_partitions(self) -> tuple[str, ...]:
         """Return the indexed partition paths.
 
         Returns:
-            The partition paths, relative to the view.
+            The partition paths, relative to the view, in index order.
         """
-        return frozenset(
-            self._index.path_of(key) for key in self._index.keys())
+        return tuple(self._index.path_of(key) for key in self._index.keys())
 
     def __str__(self) -> str:
         return (f'{self.__class__.__name__}'
@@ -353,7 +352,7 @@ class View(WritableCollection):
         Returns:
             The paths of the selected view partitions.
         """
-        held: frozenset[str] = self._held_partitions()
+        held = frozenset(self._held_partitions())
         listed = tuple(
             self.view_ref.partitions(filters=filters,
                                      selected_rows=selected_rows,
@@ -689,7 +688,7 @@ class View(WritableCollection):
     ) -> tuple[str, ...]:
         """Select reference partitions held by the view for an update."""
         with self.synchronizer:
-            held = self._held_partitions()
+            held = frozenset(self._held_partitions())
         listed = tuple(
             self.view_ref.partitions(filters=filters,
                                      selected_partitions=selected_partitions,
