@@ -6,7 +6,9 @@
 
 from ._abc import Indexer
 from ._fragments import Fragments, IndexSelection, variable_fragments
+from ._geohash import GeoHashIndexer, extract_geohash, geohash_filter
 from ._variable import VariableIndexer
 
-__all__ = ('Fragments', 'IndexSelection', 'Indexer', 'VariableIndexer',
+__all__ = ('Fragments', 'GeoHashIndexer', 'IndexSelection', 'Indexer',
+           'VariableIndexer', 'extract_geohash', 'geohash_filter',
            'variable_fragments')

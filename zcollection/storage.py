@@ -248,10 +248,7 @@ def write_zarr_group(
                     block_size_limit=zds.block_size_limit,
                     dirname=dirname,
                     fs=fs)
-                execute_transaction(
-                    client,
-                    futures,
-                    workers=dask.distributed.get_worker().address)
+                execute_transaction(client, futures)
         else:
             tuple(
                 write_zarr_variable(  # type: ignore[func-returns-value]

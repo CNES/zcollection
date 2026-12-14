@@ -22,16 +22,17 @@ if TYPE_CHECKING:
 
 @dataclasses.dataclass(slots=True)
 class Fragments:
-    """Represent keys and contiguous row intervals within one partition.
+    """Represent groups of consecutive rows with the same field values.
 
-    Fragment ``i`` covers ``slice(starts[i], stops[i])``. Iteration yields
-    ``(key_tuple, slice)`` pairs in fragment order.
+    The groups belong to one partition. Fragment ``i`` covers
+    ``slice(starts[i], stops[i])``. Iteration yields ``(values, slice)``
+    pairs in fragment order, where ``values`` is a tuple of field values.
 
     Args:
         starts: Integer array of inclusive start positions.
         stops: Integer array of exclusive stop positions.
-        fields: Mapping of field names to arrays of unmasked values, one
-            value per fragment, in key order.
+        fields: Field names mapped to arrays of unmasked values, one value
+            per fragment, in field order.
     """
 
     starts: numpy.ndarray
@@ -42,7 +43,8 @@ class Fragments:
         """Iterate over fragments in their stored order.
 
         Yields:
-            A key tuple and its partition-local slice.
+            A tuple of field values and the corresponding row slice within
+            the partition.
         """
         keys = zip(*self.fields.values(), strict=True)
         for key, start, stop in zip(keys, self.starts, self.stops,
@@ -50,11 +52,11 @@ class Fragments:
             yield key, slice(int(start), int(stop))
 
     def by_value(self) -> Iterator[tuple[tuple, list[slice]]]:
-        """Group the fragments of each key.
+        """Group fragments by field values.
 
         Yields:
-            A key and its slices in fragment order. Keys appear in order of
-            first occurrence.
+            A tuple of field values and its slices, in fragment order. Each
+            tuple appears once, in order of first occurrence.
         """
         groups: collections.defaultdict[
             tuple, list[slice]] = collections.defaultdict(list)
@@ -83,13 +85,14 @@ class Fragments:
             yield slice(int(start), int(stop))
 
     def __eq__(self, other: object) -> bool:
-        """Compare fragment bounds and keys.
+        """Compare fragment bounds and fields.
 
         Args:
             other: Object to compare with these fragments.
 
         Returns:
-            Whether the bounds, field order, dtypes and key values match.
+            Whether the bounds, field names and order, data types, and field
+            values match.
         """
         if type(self) is not type(other):
             return NotImplemented
@@ -122,7 +125,8 @@ class IndexSelection:
     Args:
         partitions: Mapping of relative partition paths to their selected
             :class:`~zcollection.indexers.Fragments`.
-        partitioning: Partitioning scheme used to convert paths into keys.
+        partitioning: Partitioning scheme used to convert paths into
+            partition keys.
     """
     partitions: dict[str, Fragments]
     partitioning: zcollection.partitioning.Partitioning
@@ -158,26 +162,30 @@ class IndexSelection:
 
 def variable_fragments(ds: Dataset, variables: Sequence[str],
                        dimension: str) -> Fragments:
-    """Find fragments from the values of variables in a partition.
+    """Group consecutive rows by the values of variables in a partition.
 
-    One-dimensional variables contribute their row values to each key.
-    Two-dimensional variables contribute a value at each position along a
-    shared additional dimension. A masked value, NaN, or NaT excludes the
-    corresponding row or position.
+    Each variable gives a field of the same name. A one-dimensional variable
+    has one value per row. A two-dimensional variable has one value at each
+    position along its other dimension, so a row can have several values.
+    Two-dimensional variables must share this dimension, and their values at
+    the same position are indexed together.
+
+    A masked value, NaN, or NaT excludes the entire row for a one-dimensional
+    variable, or the corresponding position for a two-dimensional variable.
 
     Args:
         ds: Dataset containing one partition.
-        variables: Names of the input variables in key order.
-        dimension: Row dimension used to determine fragment bounds.
+        variables: Names of the variables, in field order.
+        dimension: Row dimension used for the fragment bounds.
 
     Returns:
-        :class:`~zcollection.indexers.Fragments` with the contiguous row
-        intervals for each complete key.
+        :class:`~zcollection.indexers.Fragments` with the field values of
+        each group.
 
     Raises:
         TypeError: If ``dimension`` is ``None`` or ``variables`` is a string.
-        ValueError: If ``variables`` is empty or duplicated, or if input
-            variables have incompatible dimensions.
+        ValueError: If ``variables`` is empty or contains duplicate names, or
+            if the variables have incompatible dimensions.
     """
     if dimension is None:
         raise TypeError('The row dimension name is required')
@@ -270,7 +278,7 @@ def _variable_axes(selected, dimension: str) -> dict[str, int | None]:
         axis = partition_axis(variable.name, dims, dimension)
         if len(dims) not in (1, 2):
             raise ValueError(
-                f"Indexed variable {variable.name!r} has dimensions {dims!r}; "
+                f"Input variable {variable.name!r} has dimensions {dims!r}; "
                 'expected one or two dimensions')
         if len(dims) == 1:
             axes[variable.name] = None
@@ -279,7 +287,7 @@ def _variable_axes(selected, dimension: str) -> dict[str, int | None]:
             extra_dimensions[variable.name] = dims[1 - axis]
     if len(set(extra_dimensions.values())) > 1:
         raise ValueError(
-            'Two-dimensional indexed variables must share the same additional '
+            'Two-dimensional input variables must share the same additional '
             f"dimension: {extra_dimensions}")
     return axes
 

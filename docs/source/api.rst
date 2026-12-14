@@ -75,9 +75,12 @@ See :doc:`indexers` for usage.
 
    zcollection.indexers.Indexer
    zcollection.indexers.VariableIndexer
+   zcollection.indexers.GeoHashIndexer
    zcollection.indexers.Fragments
    zcollection.indexers.IndexSelection
    zcollection.indexers.variable_fragments
+   zcollection.indexers.extract_geohash
+   zcollection.indexers.geohash_filter
 
 The previous ``zcollection.indexing`` API is deprecated but remains
 available:

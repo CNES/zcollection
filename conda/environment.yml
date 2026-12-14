@@ -10,6 +10,7 @@ dependencies:
   - matplotlib-base
   - pyarrow>=21
   - pydata-sphinx-theme
+  - pyinterp>=2026.11.0
   - pytest
   - requests
   - s3fs

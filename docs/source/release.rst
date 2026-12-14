@@ -11,6 +11,12 @@ New features
 * :py:class:`zcollection.indexers.VariableIndexer` indexes collection rows
   by the values of one or more variables, without requiring a custom
   indexer class. See :doc:`indexers`.
+* :py:class:`zcollection.indexers.GeoHashIndexer` indexes collection rows
+  by the GeoHash cells containing their coordinates. Queries select rows
+  by cell code or prefix. The new functions
+  :py:func:`~zcollection.indexers.extract_geohash` and
+  :py:func:`~zcollection.indexers.geohash_filter` let custom indexers
+  combine GeoHash cells with other fields. See :doc:`indexers`.
 * :py:func:`zcollection.progress` displays progress bars and failure counts
   for partition operations, with or without Dask. See :doc:`progress`.
 * ``partitions``, ``load``, ``update``, ``map``, and ``map_overlap``

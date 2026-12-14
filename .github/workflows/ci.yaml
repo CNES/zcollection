@@ -53,12 +53,12 @@ jobs:
       uses: mamba-org/setup-micromamba@v3.2.1
       with:
         cache-downloads: true
-        cache-downloads-key: downloads-s3-py3.12-${{ hashFiles('conda/environment.yml') }}
+        cache-downloads-key: downloads-s3-py3.14-${{ hashFiles('conda/environment.yml') }}
         condarc: |
           channels:
             - conda-forge
         create-args: >-
-          python=3.12
+          python=3.14
           minio-server=2025.10.15.17.29.55
         environment-name: ZCollection
         environment-file: conda/environment.yml
@@ -85,12 +85,12 @@ jobs:
       uses: mamba-org/setup-micromamba@v3.2.1
       with:
         cache-downloads: true
-        cache-downloads-key: downloads-win-py3.12-${{ hashFiles('conda/environment.yml') }}
+        cache-downloads-key: downloads-win-py3.14-${{ hashFiles('conda/environment.yml') }}
         condarc: |
           channels:
             - conda-forge
         create-args: |
-          python=3.12
+          python=3.14
         environment-name: ZCollection
         environment-file: conda/environment.yml
 

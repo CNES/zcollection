@@ -19,7 +19,10 @@ Optional dependencies
 ---------------------
 
 - `pyarrow <https://arrow.apache.org/docs/python/>`_ (21 or later),
-  required for the Parquet indexers.
+  required for the indexers.
+- `pyinterp <https://pypi.org/project/pyinterp/>`_ (2026.11.0 or later),
+  required to build or update a GeoHash indexer. Opening and querying one
+  only requires PyArrow.
 - `tqdm <https://tqdm.github.io/>`_, required to display
   :doc:`progress bars <progress>`.
 
@@ -34,9 +37,12 @@ Installing ZCollection
 
           $ conda install -c conda-forge zcollection
 
-      To use the Parquet indexers, install PyArrow separately::
+      To use the indexers, install PyArrow separately::
 
           $ conda install -c conda-forge "pyarrow>=21"
+
+      Add ``"pyinterp>=2026.11.0"`` to this command to build or update
+      GeoHash indexers.
 
    .. tab-item:: pip
 
@@ -44,9 +50,12 @@ Installing ZCollection
 
           $ pip install zcollection
 
-      To use the Parquet indexers, install the indexing dependencies::
+      To use the indexers, install the indexing dependencies::
 
           $ pip install "zcollection[indexers]"
+
+      To build or update GeoHash indexers, use the ``geohash`` extra, which
+      installs both PyArrow and pyinterp.
 
    .. tab-item:: From source
 
@@ -56,8 +65,9 @@ Installing ZCollection
           $ conda install -c conda-forge dask distributed fasteners fsspec \
               numcodecs numpy xarray zarr
 
-      Install ``pyarrow>=21`` to use the Parquet indexers and ``tqdm``
-      to display progress bars.
+      Install ``pyarrow>=21`` to use the indexers and ``tqdm`` to display
+      progress bars. To build or update a GeoHash indexer, also install
+      ``pyinterp>=2026.11.0``.
 
       Clone the repository and navigate to its directory::
 
@@ -76,10 +86,9 @@ Testing
 ZCollection uses `pytest <https://pytest.org>`_ for testing. To run the test
 suite, install the test dependencies::
 
-    $ pip install '.[test,indexers]'
+    $ pip install '.[test,geohash]'
 
-This installs ``pytest``, ``pytest-cov``, ``tqdm``, and PyArrow 21
-or later.
+This installs ``pytest``, ``pytest-cov``, ``tqdm``, PyArrow and pyinterp.
 
 From the root of the cloned repository, run::
 

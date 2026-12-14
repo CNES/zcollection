@@ -35,4 +35,5 @@ def test_the_example_runs(script: pathlib.Path) -> None:
     """An example runs to its end."""
     subprocess.run([sys.executable, str(script)],
                    check=True,
-                   env=dict(os.environ, PYTHONPATH=str(ROOT)))
+                   env=dict(os.environ, PYTHONPATH=str(ROOT),
+                            MPLBACKEND='Agg'))

@@ -589,11 +589,11 @@ def test_update_and_failure_with_and_without_dask(tmp_path):
 
 @pytest.mark.parametrize(
     ('dtype', 'dimension', 'partition_variable', 'message'), [
-        ('int64', 'line', 'day',
-         "NumPy dtype mismatch for indexed field 'value': "
-         'file has int32, requested int64'),
+        ('int64', 'line', 'day', "NumPy dtype mismatch for field 'value': "
+         'index file has int32, expected int64 for this collection'),
         ('int32', 'sample', 'day',
-         "Row dimension mismatch: file has 'line', requested 'sample'"),
+         "Row dimension mismatch: index file has 'line', "
+         "expected 'sample' for this collection"),
         ('int32', 'line', 'value', 'Partitioning mismatch'),
     ])
 def test_update_rejects_incompatible_collection(tmp_path, monkeypatch, dtype,
@@ -627,8 +627,10 @@ def test_update_rejects_incompatible_collection(tmp_path, monkeypatch, dtype,
     with pytest.raises(ValueError, match=re.escape(message)) as error:
         index.update(changed, distributed=False)
     if partition_variable != 'day':
-        message += (f": file has {original.partitioning.get_config()!r}, "
-                    f"requested {changed.partitioning.get_config()!r}")
+        message += (
+            f": index file has {original.partitioning.get_config()!r}, "
+            f"expected {changed.partitioning.get_config()!r} "
+            'for this collection')
     assert str(error.value) == message
 
 

@@ -38,6 +38,7 @@ requirements:
     - zarr >=3.4
   run_constraints:
     - pyarrow >=21
+    - pyinterp >=2026.11.0
 
 tests:
   - python:

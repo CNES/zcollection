@@ -125,6 +125,7 @@ intersphinx_mapping = {
     'numcodecs': ('https://numcodecs.readthedocs.io/en/stable/', None),
     'numpy': ('https://numpy.org/doc/stable/', None),
     'pyarrow': ('https://arrow.apache.org/docs/', None),
+    'pyinterp': ('https://cnes.github.io/pangeo-pyinterp/', None),
     'python': ('https://docs.python.org/3/', None),
     'xarray': ('https://docs.xarray.dev/en/stable/', None),
     'zarr': ('https://zarr.readthedocs.io/en/stable', None),
@@ -136,6 +137,7 @@ EXAMPLES = (
     'ex_collection.py',
     'ex_view.py',
     'ex_indexing.py',
+    'ex_geohash.py',
     'ex_without_dask.py',
 )
 EXAMPLE_ORDER = FunctionSortKey(EXAMPLES.index, 'explicit example order')

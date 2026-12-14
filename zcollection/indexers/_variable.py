@@ -21,56 +21,58 @@ if TYPE_CHECKING:
 
 @dataclasses.dataclass
 class VariableIndexer(Indexer):
-    """Index collection rows using the values of existing variables.
+    """Index collection rows by the values of variables.
 
-    Each input variable contributes a field in ``variables`` order. A
-    one-dimensional variable provides one value per row; a two-dimensional
-    variable can associate a row with several keys. Two-dimensional inputs
-    must share the same additional dimension.
+    Each variable gives a field of the same name. A one-dimensional variable
+    has one value per row. A two-dimensional variable has one value at each
+    position along its other dimension, so a row can have several values.
+    Two-dimensional variables must share this dimension, and their values at
+    the same position are indexed together.
 
-    Only complete keys are indexed. A fill value or NaT in a one-dimensional
-    variable excludes its row; in a two-dimensional variable, it excludes
-    the corresponding position.
+    A fill value or NaT excludes the entire row for a one-dimensional
+    variable, or the corresponding position for a two-dimensional variable.
 
     Args:
-        variables: Input variable names in key order, also used as the field
-            names in queries. The sequence must be nonempty and unique.
-        path: Path of the Parquet index file.
-        filesystem: File system used for the index file. Defaults to local
-            storage.
+        variables: Names of the variables to index, in field order. The
+            sequence must be nonempty and contain no duplicates.
+        path: Path of the index file.
+        filesystem: File system storing the index file. Defaults to the
+            local file system.
 
     Raises:
         TypeError: If ``variables`` is a string.
         ValueError: If ``variables`` is empty or contains duplicate names.
     """
 
-    def key_schema(self, collection: Collection) -> dict[str, numpy.dtype]:
-        """Validate input dimensions and declare the key fields.
+    def field_types(self, collection: Collection) -> dict[str, numpy.dtype]:
+        """Return the field names and types for a collection.
 
         Args:
-            collection: The collection providing variable dimensions and types.
+            collection: Collection containing the variables to index.
 
         Returns:
-            Input variable names in key order, mapped to their NumPy dtypes.
+            Mapping of variable names to their NumPy data types, in
+            ``variables`` order.
 
         Raises:
-            ValueError: If input variables have incompatible dimensions.
+            ValueError: If the variables have incompatible dimensions.
         """
         selected = [
             collection.metadata.variables[name] for name in self.variables
         ]
         _variable_axes(selected, collection.dimension)
-        return super().key_schema(collection)
+        return super().field_types(collection)
 
     def extract(self, ds: Dataset, *, dimension: str) -> Fragments:
-        """Group consecutive rows by the keys they contain.
+        """Group consecutive rows by the values of the variables.
 
         Args:
-            ds: Partition dataset containing the indexed variables.
-            dimension: Collection row dimension.
+            ds: Partition dataset containing the variables to index.
+            dimension: Row dimension of the collection.
 
         Returns:
-            One fragment for each contiguous interval of rows containing a key.
+            :class:`~zcollection.indexers.Fragments` with the field values of
+            each group.
         """
         return variable_fragments(ds,
                                   variables=self.variables,

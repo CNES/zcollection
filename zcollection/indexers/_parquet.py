@@ -45,7 +45,7 @@ _ARROW_SCANNER_FIELDS = frozenset({
 
 
 @dataclasses.dataclass(frozen=True)
-class _KeyType:
+class _FieldType:
     dtype: numpy.dtype
     arrow_type: pyarrow.DataType
 
@@ -99,7 +99,7 @@ class ArrowPartitionIndex:
         self.key_schema = pyarrow.schema(
             [scan_fields[name] for name in schema])
         self.schema = {
-            name: _KeyType(dtype, scan_fields[name].type)
+            name: _FieldType(dtype, scan_fields[name].type)
             for name, dtype in schema.items()
         }
 
@@ -154,7 +154,8 @@ class ArrowPartitionIndex:
                          self.filesystem,
                          current=self)
 
-    def check_compatibility(self, schema: dict[str, _KeyType], dimension: str,
+    def check_compatibility(self, schema: dict[str,
+                                               _FieldType], dimension: str,
                             partitioning: Partitioning) -> None:
         """Check the requested key schema, row dimension and partitioning."""
         # Positional filters such as pyarrow.compute.field(0) depend on
@@ -162,30 +163,32 @@ class ArrowPartitionIndex:
         published_names = tuple(self.schema)
         requested_names = tuple(schema)
         if published_names != requested_names:
-            raise ValueError('Indexed field names or order do not match: '
-                             f"file has {published_names!r}, "
-                             f"requested {requested_names!r}")
+            raise ValueError(
+                'Field names or order do not match: '
+                f"index file has {published_names!r}, "
+                f"expected {requested_names!r} for this collection")
         for name, published in self.schema.items():
             requested = schema[name]
             if published.dtype != requested.dtype:
                 raise ValueError(
-                    f"NumPy dtype mismatch for indexed field {name!r}: "
-                    f"file has {published.dtype}, requested {requested.dtype}")
+                    f"NumPy dtype mismatch for field {name!r}: "
+                    f"index file has {published.dtype}, "
+                    f"expected {requested.dtype} for this collection")
             if published.arrow_type != requested.arrow_type:
                 raise ValueError(
-                    f"Arrow type mismatch for indexed field {name!r}: "
-                    f"file has {published.arrow_type}, "
-                    f"requested {requested.arrow_type}")
+                    f"Arrow type mismatch for field {name!r}: "
+                    f"index file has {published.arrow_type}, "
+                    f"expected {requested.arrow_type} for this collection")
         if self.dimension != dimension:
             raise ValueError(
-                f"Row dimension mismatch: file has {self.dimension!r}, "
-                f"requested {dimension!r}")
+                f"Row dimension mismatch: index file has {self.dimension!r}, "
+                f"expected {dimension!r} for this collection")
         published_layout = self.partitioning.get_config()
         requested_layout = partitioning.get_config()
         if published_layout != requested_layout:
             raise ValueError(
-                f"Partitioning mismatch: file has {published_layout!r}, "
-                f"requested {requested_layout!r}")
+                f"Partitioning mismatch: index file has {published_layout!r}, "
+                f"expected {requested_layout!r} for this collection")
 
     def query(
             self,
@@ -316,15 +319,7 @@ class ArrowPartitionIndex:
                 pyarrow.array(sorted(values), type=last.type))
             clauses.append(self._match_partition_components(prefix, clause))
 
-        # Combine adjacent clauses in pairs to build a balanced OR expression:
-        # [A, B, C, D] -> [A | B, C | D] -> [(A | B) | (C | D)].
-        while len(clauses) > 1:
-            pairs = iter(clauses)
-            clauses = [
-                left if right is None else left | right
-                for left, right in itertools.zip_longest(pairs, pairs)
-            ]
-        return clauses[0] if clauses else pyarrow.compute.scalar(False)
+        return _or_filter(clauses)
 
     def _match_partition_components(
             self, key: tuple[tuple[str, int],
@@ -340,6 +335,21 @@ class ArrowPartitionIndex:
             expression = expression & (pyarrow.compute.field(partition, name)
                                        == scalar)
         return expression
+
+
+def _or_filter(
+        clauses: list[pyarrow.compute.Expression]
+) -> pyarrow.compute.Expression:
+    """Combine clauses with OR. An empty list selects no rows."""
+    # Combine adjacent clauses in pairs to build a balanced OR expression:
+    # [A, B, C, D] -> [A | B, C | D] -> [(A | B) | (C | D)].
+    while len(clauses) > 1:
+        pairs = iter(clauses)
+        clauses = [
+            left if right is None else left | right
+            for left, right in itertools.zip_longest(pairs, pairs)
+        ]
+    return clauses[0] if clauses else pyarrow.compute.scalar(False)
 
 
 def _publication_key(fs: fsspec.AbstractFileSystem, path: str) -> str:
@@ -359,7 +369,8 @@ def _parquet_fragment(fs: fsspec.AbstractFileSystem,
     return pyarrow.dataset.ParquetFileFormat().make_fragment(source)
 
 
-def _fragments(table: pyarrow.Table, schema: dict[str, _KeyType]) -> Fragments:
+def _fragments(table: pyarrow.Table, schema: dict[str,
+                                                  _FieldType]) -> Fragments:
     """Decode the Arrow rows of one partition into NumPy-backed fragments."""
 
     def column(name: str) -> pyarrow.Array:
@@ -399,7 +410,7 @@ def _equal_readers(left: pyarrow.RecordBatchReader,
 
 
 def write_index(path: str, fs: fsspec.AbstractFileSystem, state: dict,
-                layout: Partitioning, schema: dict[str, _KeyType],
+                layout: Partitioning, schema: dict[str, _FieldType],
                 updated: Mapping[str, pyarrow.RecordBatch | None],
                 previous: ArrowPartitionIndex | None) -> ArrowPartitionIndex:
     """Write the Parquet index file and open it for queries.
@@ -437,7 +448,7 @@ def _write_parquet(
         directory: pathlib.Path,
         state: dict,
         layout: Partitioning,
-        key_schema: dict[str, _KeyType],
+        key_schema: dict[str, _FieldType],
         updated: Mapping[str, pyarrow.RecordBatch | None],
         previous: ArrowPartitionIndex | None = None) -> pathlib.Path:
     """Write a single Parquet index file in partition-key order.
@@ -549,7 +560,7 @@ def _merged_batches(layout: Partitioning,
 
 
 def _fragment_batch(path: str, fragments: Fragments,
-                    schema: dict[str, _KeyType]) -> pyarrow.RecordBatch:
+                    schema: dict[str, _FieldType]) -> pyarrow.RecordBatch:
     """Validate fragment keys and build a batch for one partition.
 
     Args:
@@ -562,8 +573,8 @@ def _fragment_batch(path: str, fragments: Fragments,
     """
     if fragments.fields.keys() != schema.keys():
         raise ValueError(
-            f"Fragment fields for partition {path!r} do not match "
-            f"key_schema(): expected {tuple(schema)!r}, "
+            f"Fields returned by extract() for partition {path!r} do not "
+            f"match field_types(): expected {tuple(schema)!r}, "
             f"got {tuple(fragments.fields)!r}")
     # Store bounds as int64. Arrow can reuse aligned NumPy buffers.
     starts = numpy.require(fragments.starts,
@@ -573,18 +584,25 @@ def _fragment_batch(path: str, fragments: Fragments,
                           dtype=numpy.int64,
                           requirements=['A'])
     columns = {}
-    nat_error = 'NaT in fragment column {!r} for partition {!r}'
+    nat_error = 'NaT in field {!r} for partition {!r}'
     for name, key in schema.items():
         values = fragments.fields[name]
         if numpy.ma.is_masked(values):
-            raise ValueError(f"Masked value in fragment column {name!r} "
+            raise ValueError(f"Masked value in field {name!r} "
                              f"for partition {path!r}")
         if _native_dtype(values.dtype) != _native_dtype(
                 key.dtype) or values.shape != starts.shape:
             raise ValueError(
-                f"Fragment column {name!r} for partition {path!r} has dtype "
+                f"Field {name!r} for partition {path!r} has dtype "
                 f"{values.dtype} and shape {values.shape}; expected dtype "
                 f"{key.dtype} (ignoring byte order) and shape {starts.shape}")
+        # NumPy S dtypes treat trailing NULs as padding. Check the length
+        # without padding.
+        if pyarrow.types.is_fixed_size_binary(key.arrow_type) and numpy.any(
+                numpy.strings.str_len(values) != key.arrow_type.byte_width):
+            raise ValueError(
+                f"Field {name!r} for partition {path!r} needs values "
+                f"of exactly {key.arrow_type.byte_width} bytes")
         try:
             column = _field_array(numpy.require(values, requirements=['A']),
                                   key)
@@ -608,12 +626,12 @@ def _fragment_batch(path: str, fragments: Fragments,
     return batch
 
 
-def _resolve_key_schema(
+def _resolve_field_types(
     declarations: Mapping[str, numpy.dtype | pyarrow.DataType]
-) -> dict[str, _KeyType]:
-    """Validate key declarations and resolve their NumPy and Arrow types."""
+) -> dict[str, _FieldType]:
+    """Validate field declarations and resolve their NumPy and Arrow types."""
     if not declarations:
-        raise ValueError('key_schema() must declare at least one key field')
+        raise ValueError('field_types() must return at least one field')
     schema = {}
     for name, declaration in declarations.items():
         if name in _ARROW_SCANNER_FIELDS:
@@ -622,29 +640,27 @@ def _resolve_key_schema(
         if isinstance(declaration, pyarrow.DataType):
             if not pyarrow.types.is_fixed_size_binary(declaration):
                 raise TypeError(
-                    f"Declare indexed field {name!r} with a NumPy dtype "
+                    f"Field {name!r} must be declared with a NumPy dtype "
                     'or pyarrow.binary(width)')
-            schema[name] = _KeyType(numpy.dtype(f"S{declaration.byte_width}"),
-                                    declaration)
+            schema[name] = _FieldType(
+                numpy.dtype(f"S{declaration.byte_width}"), declaration)
             continue
         arrow_type = _arrow_key_type(name, declaration)
         if numpy.dtype(_dtype_code(declaration)) != declaration:
-            raise TypeError(
-                f"NumPy dtype {declaration!r} for indexed field {name!r} "
-                'cannot be restored when reopening the index file')
-        schema[name] = _KeyType(declaration, arrow_type)
+            raise TypeError(f"NumPy dtype {declaration!r} for field {name!r} "
+                            'cannot be restored when reopening the indexer')
+        schema[name] = _FieldType(declaration, arrow_type)
     return schema
 
 
 def _arrow_key_type(name: str, dtype: numpy.dtype) -> pyarrow.DataType:
     """Return the Arrow type corresponding to a field's NumPy dtype."""
     if dtype.kind not in 'biuMmSUT':
-        raise TypeError(
-            f"Indexed field {name!r} has unsupported dtype {dtype}. "
-            'Use an integer, boolean, date, timestamp, duration, '
-            'text or binary type.')
+        raise TypeError(f"Field {name!r} has unsupported dtype {dtype}. "
+                        'Use an integer, boolean, date, timestamp, duration, '
+                        'text or binary type.')
     if dtype.kind in 'Mm' and numpy.datetime_data(dtype)[1] != 1:
-        raise TypeError(f"Indexed field {name!r} has dtype {dtype}; "
+        raise TypeError(f"Field {name!r} has dtype {dtype}; "
                         'the temporal unit multiplier must be 1')
     if dtype.kind in 'UT':
         return pyarrow.string()
@@ -652,7 +668,7 @@ def _arrow_key_type(name: str, dtype: numpy.dtype) -> pyarrow.DataType:
         return pyarrow.from_numpy_dtype(dtype)
     except pyarrow.ArrowNotImplementedError as exc:
         raise TypeError(f"Unsupported NumPy dtype {dtype} "
-                        f"for indexed field {name!r}") from exc
+                        f"for field {name!r}") from exc
 
 
 def _dtype_code(dtype: numpy.dtype) -> str:
@@ -667,19 +683,13 @@ def _storage_name(name: str, keys: Mapping) -> str:
     return name
 
 
-def _field_array(values: numpy.ndarray, key: _KeyType) -> pyarrow.Array:
+def _field_array(values: numpy.ndarray, key: _FieldType) -> pyarrow.Array:
     """Convert a field's NumPy values to its declared Arrow type."""
     arrow_type = key.arrow_type
     if pyarrow.types.is_string(arrow_type) or pyarrow.types.is_binary(
             arrow_type):
         # Python strings and bytes preserve embedded NULs during conversion.
         return pyarrow.array(values.tolist(), type=arrow_type)
-    if pyarrow.types.is_fixed_size_binary(arrow_type):
-        # NumPy S dtypes treat trailing NULs as padding. Check the length
-        # without padding.
-        if numpy.any(numpy.strings.str_len(values) != arrow_type.byte_width):
-            raise ValueError('Expected binary field values of exactly '
-                             f"{arrow_type.byte_width} bytes")
     if not values.dtype.isnative:
         # Arrow reads numeric buffers in native byte order.
         values = values.astype(_native_dtype(values.dtype))

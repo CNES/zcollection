@@ -31,9 +31,9 @@ from ._fragments import (
 )
 from ._parquet import (
     ArrowPartitionIndex,
+    _FieldType,
     _fragment_batch,
-    _KeyType,
-    _resolve_key_schema,
+    _resolve_field_types,
     write_index,
 )
 
@@ -48,10 +48,11 @@ if TYPE_CHECKING:
 class Indexer(abc.ABC):
     """Base class for indexing collection rows in a Parquet file.
 
-    Subclasses implement ``extract()`` for the input variables. Additional
+    Subclasses implement ``extract()``. The input variables are read from
+    each partition and passed to that method in a dataset. Additional
     settings must use ``dataclasses.field`` with
-    ``metadata={"persist": True}`` to be saved in the index file and
-    restored by ``open()``.
+    ``metadata={'persist': True}`` to be saved with the indexer and restored
+    by ``open()``.
 
     Persistent settings must be JSON-serializable, and dictionary keys must
     be strings. JSON arrays, including serialized tuples, are passed to the
@@ -63,11 +64,11 @@ class Indexer(abc.ABC):
     Comparing content may read both index files in full.
 
     Args:
-        variables: Names of the input variables passed to ``extract()``.
-            The sequence must be nonempty and contain no duplicates.
-        path: Path of the Parquet index file.
-        filesystem: File system used for the index file. Defaults to local
-            storage.
+        variables: Names of the input variables. The sequence must be
+            nonempty and contain no duplicates.
+        path: Path of the index file.
+        filesystem: File system storing the index file. Defaults to the
+            local file system.
 
     Raises:
         TypeError: If ``variables`` is a string or a constructor setting
@@ -97,23 +98,22 @@ class Indexer(abc.ABC):
             path: str | pathlib.Path,
             *,
             filesystem: fsspec.AbstractFileSystem | str | None = None) -> Self:
-        """Open an index file with the class that created it.
+        """Open an existing indexer with the class that created it.
 
-        Opening reads the index metadata. Queries and partition lookups read the
-        fragment columns and do not require access to the source collection.
+        Queries and partition lookups do not require access to the collection.
 
         Args:
-            path: Path of the Parquet index file.
+            path: Path of the index file.
             filesystem: File system storing the index file. Defaults to the
                 local file system.
 
         Returns:
-            The indexer with its stored settings, ready for queries.
+            Indexer with its stored settings, ready for queries.
 
         Raises:
             FileNotFoundError: If the file does not exist.
-            ValueError: If the file has no index metadata or was created by
-                another indexer class.
+            ValueError: If the file lacks the required indexer metadata or was
+                created by another indexer class.
         """
         fs = fs_utils.get_fs(filesystem)
         reader = ArrowPartitionIndex.open(
@@ -127,14 +127,14 @@ class Indexer(abc.ABC):
 
     @property
     def dimension(self) -> str | None:
-        """Return the row dimension, or ``None`` before the index is built."""
+        """Return the row dimension, or ``None`` until built or opened."""
         return self._index.dimension if self._index is not None else None
 
     @property
     def fields(self) -> Mapping[str, pyarrow.DataType]:
-        """Map query field names to Arrow types in key order.
+        """Return field names mapped to Arrow types, in declaration order.
 
-        The mapping is read-only and empty until the index is built or opened.
+        The read-only mapping is empty until the indexer is built or opened.
         """
         if self._index is None:
             return types.MappingProxyType({})
@@ -148,37 +148,39 @@ class Indexer(abc.ABC):
                *,
                distributed: bool,
                selected_partitions: Iterable[str] | None = None) -> None:
-        """Build or update the index file from a collection.
+        """Build or update the indexer from a collection.
 
-        Without a selection, rebuild the index from all current partitions. With
-        ``selected_partitions``, replace fragments for the given paths
-        and retain the others. Entries for missing selected partitions are
-        removed from the index file.
+        Without a selection, rebuild the indexer from all current partitions.
+        With ``selected_partitions``, index those partitions again and keep the
+        others. Selected partitions that no longer exist are removed from the
+        indexer.
 
-        Run updates to the same index file in sequence. If fragment extraction
-        fails, the previous file remains unchanged.
+        Run updates to the same index file in sequence. If a partition fails,
+        the index file remains unchanged.
 
         Args:
-            collection: The collection supplying the rows to index.
-            distributed: Whether to extract fragments on Dask workers. If
-                ``False``, process partitions in the calling process.
-            selected_partitions: Relative partition paths to update, or ``None``
-                to rebuild the entire index file. Defaults to ``None``.
+            collection: Collection supplying the rows to index.
+            distributed: Whether to read and index partitions on Dask workers.
+                If ``False``, process partitions in the calling process.
+            selected_partitions: Relative partition paths to update, or
+                ``None`` to rebuild the indexer. Defaults to ``None``.
 
         Raises:
             FileExistsError: If a new indexer targets an existing file.
-            ValueError: If a variable has incompatible dimensions, no key fields
-                are declared, or the collection is incompatible with the index.
-            TypeError: If a key has an unsupported data type.
-            PartitionErrors: If fragment extraction fails for a partition.
+            ValueError: If an input variable is missing from the collection or
+                has incompatible dimensions, ``field_types()`` returns no
+                fields, or the collection is incompatible with the indexer.
+            TypeError: If a field has an unsupported data type.
+            PartitionErrors: If reading or indexing a partition fails.
         """
+        self._check_input_variables(collection)
         previous = self._open_for_update()
         # Fragment bounds refer to the collection's row dimension.
         for name in self.variables:
             partition_axis(name,
                            collection.metadata.variables[name].dimensions,
                            collection.dimension)
-        schema = _resolve_key_schema(self.key_schema(collection))
+        schema = _resolve_field_types(self.field_types(collection))
         layout = collection.partitioning
         if previous is not None:
             previous.check_compatibility(schema, collection.dimension, layout)
@@ -202,22 +204,22 @@ class Indexer(abc.ABC):
         *,
         selected_partitions: Iterable[str] | None = None,
     ) -> IndexSelection:
-        """Select indexed fragments by key and partition.
+        """Select rows by field values and partition.
 
         Args:
-            where: A PyArrow expression on indexed fields. ``None`` selects
-                all keys. Defaults to ``None``.
-            selected_partitions: Relative paths limiting the search, or
+            where: PyArrow expression on the fields. ``None`` selects all
+                indexed rows. Defaults to ``None``.
+            selected_partitions: Relative paths of the partitions to search, or
                 ``None`` for all partitions. Defaults to ``None``.
 
         Returns:
-            An :class:`~zcollection.indexers.IndexSelection` containing the
-            matching fragments, grouped by relative partition path. Pass it to
-            ``collection.load(selected_rows=selection)`` or ``view.load()``
-            with the same argument to read the selected rows.
+            :class:`~zcollection.indexers.IndexSelection` identifying the
+            matching rows, grouped by relative partition path. Pass it to
+            ``collection.load(selected_rows=selection)`` or
+            ``view.load(selected_rows=selection)`` to read them.
 
         Raises:
-            ValueError: If the index has not been built or opened.
+            ValueError: If the indexer has not been built or opened.
             pyarrow.ArrowInvalid: If the expression refers to an unknown field.
         """
         if where is None:
@@ -236,7 +238,7 @@ class Indexer(abc.ABC):
             in row order. The result is empty if the partition has no fragments.
 
         Raises:
-            ValueError: If the index has not been built or opened, the path
+            ValueError: If the indexer has not been built or opened, the path
                 is malformed, or a partition key is out of range.
         """
         return self._current_reader().for_partition(path)
@@ -244,36 +246,40 @@ class Indexer(abc.ABC):
     def check_compatible(self, collection: Collection) -> None:
         """Check whether a collection is compatible with the indexer.
 
-        Compare the row dimension, partitioning scheme, and key schema.
+        Compare the row dimension, partitioning scheme, field names, order,
+        and data types.
 
         Args:
-            collection: The collection to check.
+            collection: Collection to check.
 
         Raises:
-            ValueError: If the index has not been built or opened, or if
-                the collection differs in any of the checked properties.
+            ValueError: If the indexer has not been built or opened, the
+                collection lacks an input variable, or the collection differs
+                in any of the checked properties.
         """
         reader = self._current_reader()
-        schema = _resolve_key_schema(self.key_schema(collection))
+        self._check_input_variables(collection)
+        schema = _resolve_field_types(self.field_types(collection))
         reader.check_compatibility(schema, collection.dimension,
                                    collection.partitioning)
 
-    def key_schema(
+    def field_types(
             self, collection: Collection
     ) -> dict[str, numpy.dtype | pyarrow.DataType]:
-        """Declare the fields and data types of an index key.
+        """Return the field names and types for a collection.
 
-        Override this method to define computed keys. By default, the fields
-        are the input variables in ``variables`` order, with their NumPy data
-        types. Supported types include integers, booleans, dates, timestamps,
-        durations, text, and binary values. Use ``pyarrow.binary(width)`` for
-        fixed-width binary keys.
+        By default, the fields are the input variables, in ``variables``
+        order, with their NumPy data types. Override this method when
+        ``extract()`` returns different fields or types. Supported types
+        are integers, booleans, dates, timestamps, durations, text,
+        and binary values. Use ``pyarrow.binary(width)`` for fixed-width
+        binary values.
 
         Args:
-            collection: The collection providing the input variable metadata.
+            collection: Collection containing the input variables.
 
         Returns:
-            A mapping of field names to their types, in key order.
+            Mapping of field names to their types, in declaration order.
         """
         return {
             name: collection.metadata.variables[name].dtype
@@ -282,23 +288,23 @@ class Indexer(abc.ABC):
 
     @abc.abstractmethod
     def extract(self, ds: Dataset, *, dimension: str) -> Fragments:
-        """Extract keys and row intervals from one partition.
+        """Extract the fragments of one partition.
 
         Implement this method in a custom indexer. Each fragment has a
         zero-based start (inclusive), a stop (exclusive), and one value for
-        every declared field. A masked value or NaT in a field makes the
-        update fail for the partition. Fragments of different keys may
-        overlap.
+        each field declared by ``field_types()``. A masked value or NaT in a
+        field makes the update fail for the partition. Fragments with different
+        field values may overlap.
 
         Keep the returned arrays unchanged until ``update()`` finishes. If an
         array is reused while processing another partition, return a copy.
 
         Args:
-            ds: The partition dataset containing the selected input variables.
-            dimension: The row dimension used for the interval bounds.
+            ds: Partition dataset containing the input variables.
+            dimension: Row dimension used for the fragment bounds.
 
         Returns:
-            A :class:`~zcollection.indexers.Fragments` object. Return empty
+            :class:`~zcollection.indexers.Fragments` object. Return empty
             arrays when the partition has no fragments.
         """
 
@@ -346,11 +352,20 @@ class Indexer(abc.ABC):
             config[name] = json.loads(encoded)
         return config
 
+    def _check_input_variables(self, collection: Collection) -> None:
+        """Require every input variable to exist in the collection."""
+        missing = [
+            name for name in self.variables
+            if name not in collection.metadata.variables
+        ]
+        if missing:
+            raise ValueError(f"Unknown input variables: {missing!r}")
+
     def _current_reader(self) -> ArrowPartitionIndex:
         """Return the current reader, refreshing it if the file changed."""
         if self._index is None:
-            raise ValueError('Call update() to build the index file or '
-                             'open() to read an existing one')
+            raise ValueError('Call update() to build the indexer or '
+                             'open() to load an existing one')
         self._index = self._index.current()
         return self._index
 
@@ -377,8 +392,8 @@ class Indexer(abc.ABC):
 
     def _index_partitions(
             self, collection: Collection,
-            selected_partitions: Iterable[str] | None, schema: dict[str,
-                                                                    _KeyType],
+            selected_partitions: Iterable[str] | None,
+            schema: dict[str, _FieldType],
             distributed: bool) -> dict[str, pyarrow.RecordBatch | None]:
         """Build replacement batches keyed by relative partition path.
 
@@ -418,21 +433,21 @@ class Indexer(abc.ABC):
     __iter__ = None
 
     def __getitem__(self, name: str) -> pyarrow.compute.Expression:
-        """Return a PyArrow field expression for an indexed field.
+        """Return a PyArrow field expression.
 
         The field name is resolved when the expression is used in ``query()``.
 
         Args:
-            name: The field name.
+            name: Field name.
 
         Returns:
-            The expression to use in a query.
+            Expression to use in a query.
 
         Raises:
             TypeError: If ``name`` is not a string.
         """
         if not isinstance(name, str):
-            raise TypeError('An indexed field name must be a string')
+            raise TypeError('A field name must be a string')
         return pyarrow.compute.field(name)
 
     def _ipython_key_completions_(self) -> list[str]:
@@ -466,7 +481,7 @@ def _extract_partition(
             raise TypeError(f"Fragments.{name} must be a NumPy array, "
                             f"got {type(column).__name__}")
         if numpy.ma.is_masked(column):
-            raise ValueError(f"Masked value in fragment column {name!r} "
+            raise ValueError(f"Masked value in Fragments.{name} "
                              f"for partition {path!r}")
     if (starts.ndim != 1 or starts.shape != stops.shape
             or starts.dtype.kind not in 'iu' or stops.dtype.kind not in 'iu'

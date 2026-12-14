@@ -420,21 +420,20 @@ def test_partial_update_rejects_reordered_fields(tmp_path, monkeypatch):
     index = VariableIndexer(path=tmp_path / 'orbits.parquet', variables=PAIR)
     index.update(collection, distributed=False)
 
-    # A derived key schema can change independently of the input variables.
-    schema = index.key_schema(collection)
-    monkeypatch.setattr(index, 'key_schema',
+    # Derived field types can change independently of the input variables.
+    schema = index.field_types(collection)
+    monkeypatch.setattr(index, 'field_types',
                         lambda collection: dict(reversed(schema.items())))
-    with pytest.raises(ValueError,
-                       match='Indexed field names or order do not match'):
+    with pytest.raises(ValueError, match='Field names or order do not match'):
         index.check_compatible(collection)
-    with pytest.raises(
-            ValueError,
-            match='Indexed field names or order do not match') as error:
+    with pytest.raises(ValueError,
+                       match='Field names or order do not match') as error:
         index.update(collection,
                      selected_partitions=[data.D2],
                      distributed=False)
-    assert str(error.value) == ('Indexed field names or order do not match: '
-                                f"file has {PAIR!r}, requested {PAIR[::-1]!r}")
+    assert str(error.value) == ('Field names or order do not match: '
+                                f"index file has {PAIR!r}, "
+                                f"expected {PAIR[::-1]!r} for this collection")
 
     reopened = VariableIndexer.open(index.path)
     assert reopened.variables == ('cycle_number', 'pass_number')

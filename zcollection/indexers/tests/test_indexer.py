@@ -2,7 +2,7 @@
 #
 # All rights reserved. Use of this source code is governed by a
 # BSD-style license that can be found in the LICENSE file.
-"""Fragment extraction, key schema validation and custom indexers."""
+"""Fragment extraction, field type validation and custom indexers."""
 
 import copy
 import dataclasses
@@ -172,13 +172,13 @@ def test_key_requires_row_dimension_in_empty_collection(tmp_path):
                                                          distributed=False)
 
 
-def test_update_rejects_empty_key_schema(tmp_path, monkeypatch):
-    """An empty key schema is rejected before reading any partition or writing
-    an index file."""
+def test_update_rejects_empty_field_types(tmp_path, monkeypatch):
+    """An empty field_types() result is rejected before reading any partition
+    or writing an index file."""
 
     class KeylessIndexer(VariableIndexer):
 
-        def key_schema(self, collection):
+        def field_types(self, collection):
             return {}
 
     ds = Dataset.from_xarray(xarray.Dataset({'day': ('line', [1])}),
@@ -188,12 +188,12 @@ def test_update_rejects_empty_key_schema(tmp_path, monkeypatch):
     collection.insert(ds, distributed=False)
 
     def unexpected_read(*args, **kwargs):
-        pytest.fail('A partition was read with an empty key schema')
+        pytest.fail('A partition was read without fields')
 
     monkeypatch.setattr(storage, 'read_partition', unexpected_read)
     index = KeylessIndexer(path=tmp_path / 'index.parquet',
                            variables=('day', ))
-    with pytest.raises(ValueError, match='at least one key field'):
+    with pytest.raises(ValueError, match='at least one field'):
         index.update(collection, distributed=False)
     assert not index.filesystem.exists(index.path)
 
@@ -221,7 +221,7 @@ def test_update_rejects_unsupported_key_types(tmp_path, monkeypatch, populated,
 
     class DerivedIndexer(VariableIndexer):
 
-        def key_schema(self, collection):
+        def field_types(self, collection):
             return {key: numpy.dtype(dtype)}
 
     ds = Dataset.from_xarray(xarray.Dataset({'day': ('line', [1])}),
@@ -232,7 +232,8 @@ def test_update_rejects_unsupported_key_types(tmp_path, monkeypatch, populated,
         collection.insert(ds, distributed=False)
 
     def unexpected_read(*args, **kwargs):
-        pytest.fail('update read a partition before validating the key schema')
+        pytest.fail(
+            'update read a partition before validating the field types')
 
     monkeypatch.setattr(storage, 'read_partition', unexpected_read)
     index = DerivedIndexer(path=tmp_path / 'index.parquet',
@@ -251,7 +252,7 @@ def test_update_rejects_reserved_scanner_names(tmp_path, monkeypatch, name):
 
     class DerivedIndexer(VariableIndexer):
 
-        def key_schema(self, collection):
+        def field_types(self, collection):
             return {name: collection.metadata.variables['day'].dtype}
 
     ds = Dataset.from_xarray(xarray.Dataset({'day': ('line', [1])}),
@@ -278,7 +279,7 @@ def test_reserved_scanner_name_allowed_as_input(tmp_path, key):
 
     class SourceFileIndexer(VariableIndexer):
 
-        def key_schema(self, collection):
+        def field_types(self, collection):
             return {key: collection.metadata.variables['__filename'].dtype}
 
         def extract(self, ds, *, dimension):
@@ -329,7 +330,7 @@ def test_update_rejects_masks_in_extract_output(tmp_path, masked_column):
 
     class MaskIndexer(Indexer):
 
-        def key_schema(self, collection):
+        def field_types(self, collection):
             return {
                 'pass_number': numpy.dtype('int32'),
                 'cell': pyarrow.binary(1)
@@ -354,7 +355,9 @@ def test_update_rejects_masks_in_extract_output(tmp_path, masked_column):
             index.update(collection, distributed=False)
         assert tuple(error.value.failed) == ('cycle=1', )
         message = error.value.failed['cycle=1'].splitlines()[-1]
-        assert f"Masked value in fragment column '{masked_column}'" in message
+        expected = (f'Fragments.{masked_column}' if masked_column
+                    in ('starts', 'stops') else f"field '{masked_column}'")
+        assert f'Masked value in {expected}' in message
 
 
 @pytest.mark.parametrize(('stop', 'fields', 'diagnostic'), [
@@ -364,15 +367,15 @@ def test_update_rejects_masks_in_extract_output(tmp_path, masked_column):
     pytest.param(2, {'day': numpy.array([2], dtype='int32')},
                  'Invalid fragment bounds',
                  id='past-end'),
-    pytest.param(1, {}, 'do not match key_schema()', id='missing-key'),
+    pytest.param(1, {}, 'do not match field_types()', id='missing-key'),
     pytest.param(1, {'day': numpy.array([2], dtype='float64')},
-                 "Fragment column 'day'",
+                 "Field 'day'",
                  id='wrong-dtype'),
     pytest.param(1, {'day': numpy.array([2], dtype='int64')},
-                 "Fragment column 'day'",
+                 "Field 'day'",
                  id='wrong-width'),
     pytest.param(1, {'day': numpy.array([2], dtype='uint32')},
-                 "Fragment column 'day'",
+                 "Field 'day'",
                  id='wrong-sign'),
 ])
 def test_update_rejects_invalid_fragments(tmp_path, stop, fields, diagnostic):

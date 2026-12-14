@@ -18,15 +18,38 @@ from zcollection import (
     create_collection,
     partitioning,
 )
-from zcollection.indexers import Fragments, Indexer, VariableIndexer
+from zcollection.indexers import (
+    Fragments,
+    Indexer,
+    VariableIndexer,
+    geohash_filter,
+)
 from zcollection.tests.cluster import dask_client, dask_cluster  # noqa: F401
 
 from .._parquet import (
     _FRAGMENTS_PER_ROW_GROUP,
     _field_values,
     _fragment_batch,
-    _resolve_key_schema,
+    _resolve_field_types,
 )
+
+
+def test_fixed_width_geohash_queries():
+    """Fixed-width input can contain both exact codes and shorter prefixes."""
+    cells = pyarrow.array([b'u09tv', b'u09zz', b'ez000'],
+                          type=pyarrow.binary(5))
+    table = pyarrow.table({'cell': cells})
+    for codes, expected in [
+        ([b'u09tv', b'ez000', b'u09tv'], [b'u09tv', b'ez000']),
+        ([b'u09', b'ez000'], [b'u09tv', b'u09zz', b'ez000']),
+    ]:
+        where = geohash_filter('cell',
+                               numpy.array(codes, dtype='S5'),
+                               precision=5)
+        assert table.filter(where)['cell'].to_pylist() == expected
+
+    with pytest.raises(ValueError, match='Invalid GeoHash code'):
+        geohash_filter('cell', numpy.array([b'u09!z']), precision=5)
 
 
 @pytest.mark.parametrize('sizes', [(20_000, 50_000), (50_000, 20_000)])
@@ -71,7 +94,7 @@ def test_update_reports_nat_in_extracted_key(tmp_path, unit):
 
     class DateIndexer(Indexer):
 
-        def key_schema(self, collection):
+        def field_types(self, collection):
             return {'day': dates.dtype}
 
         def extract(self, ds, *, dimension):
@@ -87,7 +110,7 @@ def test_update_reports_nat_in_extracted_key(tmp_path, unit):
     with pytest.raises(PartitionErrors) as error:
         index.update(collection, distributed=False)
     diagnostic = error.value.failed['p=1']
-    assert "NaT in fragment column 'day' for partition 'p=1'" in diagnostic
+    assert "NaT in field 'day' for partition 'p=1'" in diagnostic
 
 
 def test_date32_key_range(tmp_path):
@@ -165,7 +188,7 @@ def test_for_partition_orders_all_columns_stably(tmp_path):
 
     class UnsortedIndexer(Indexer):
 
-        def key_schema(self, collection):
+        def field_types(self, collection):
             return {
                 'cell': numpy.dtype('S1'),
                 'pass_number': numpy.dtype('uint16')
@@ -234,7 +257,7 @@ def test_arrow_columns_share_only_aligned_integer_buffers(offset):
     quality = array([7, 256], 'int32')
     batch = _fragment_batch('day=1',
                             Fragments(starts, stops, {'quality': quality}),
-                            _resolve_key_schema({'quality': quality.dtype}))
+                            _resolve_field_types({'quality': quality.dtype}))
     for name, source in (('start', starts), ('stop', stops), ('quality',
                                                               quality)):
         view = batch.column(name).to_numpy(zero_copy_only=True)
@@ -250,7 +273,7 @@ def test_exact_binary_key_rejects_short_value(tmp_path):
 
     class CellIndexer(VariableIndexer):
 
-        def key_schema(self, collection):
+        def field_types(self, collection):
             return {'cell': pyarrow.binary(5)}
 
     source = Dataset.from_xarray(xarray.Dataset({
@@ -297,12 +320,13 @@ def test_partial_update_rejects_changed_arrow_type(tmp_path, monkeypatch):
     index.update(collection, distributed=False)
     reopened = VariableIndexer.open(index.path)
     # Both declarations expect NumPy S5. Only the Arrow column type changes.
-    monkeypatch.setattr(reopened, 'key_schema',
+    monkeypatch.setattr(reopened, 'field_types',
                         lambda collection: {'station': pyarrow.binary(5)})
     with pytest.raises(
             ValueError,
-            match=(r"Arrow type mismatch for indexed field 'station': "
-                   r'file has binary, requested fixed_size_binary\[5\]')):
+            match=(r"Arrow type mismatch for field 'station': "
+                   r'index file has binary, '
+                   r'expected fixed_size_binary\[5\] for this collection')):
         reopened.update(collection,
                         selected_partitions=['day=2'],
                         distributed=False)
@@ -360,7 +384,7 @@ def test_large_unicode_key_column_fits_one_record_batch(dtype):
     values = numpy.broadcast_to(numpy.array(key, dtype=dtype), rows.shape)
     batch = _fragment_batch('day=1',
                             Fragments(rows, rows + 1, {'station': values}),
-                            _resolve_key_schema({'station': values.dtype}))
+                            _resolve_field_types({'station': values.dtype}))
     assert batch.num_rows == rows.size
     assert pyarrow.compute.all(
         pyarrow.compute.equal(batch.column('station'), key)).as_py()
