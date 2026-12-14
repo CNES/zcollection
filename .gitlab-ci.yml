@@ -175,15 +175,19 @@ conda-test:
       zcollection
     - conda deactivate
 
-pages:
+.deploy:
   stage: deploy
   image: alpine:3.24
   before_script: []
+  # All branches share the Pages site and the development Conda channel.
   rules:
-    - if: '$CI_COMMIT_BRANCH == "main"'
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "zarr-v3"'
     - if: '$CI_COMMIT_BRANCH'
       when: manual
       allow_failure: true
+
+pages:
+  extends: .deploy
   needs:
     - job: doc
       artifacts: true
@@ -196,10 +200,7 @@ pages:
     expire_in: 1 month
 
 conda-deploy:
-  stage: deploy
-  image: alpine:3.24
-  before_script: []
-  when: manual
+  extends: .deploy
   needs:
     - job: conda-build
       artifacts: true
