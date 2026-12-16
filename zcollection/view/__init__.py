@@ -166,6 +166,14 @@ class View(WritableCollection):
         """The schema of the variables defined by the view."""
         return self._metadata
 
+    _VARIABLES_OWNER = 'the view or its reference collection'
+
+    def _known_variables(self) -> set[str]:
+        """Return the variables of the view and of its reference
+        collection."""
+        return set(self.metadata.variables) | set(
+            self.view_ref.metadata.variables)
+
     @property
     def dimension(self) -> str:
         """The partitioned dimension of the reference collection."""
@@ -541,14 +549,16 @@ class View(WritableCollection):
             attributes come from the corresponding schemas.
 
         Raises:
-            ValueError: If the path is not a valid relative partition path.
+            ValueError: If the path is not a valid relative partition path,
+                or if ``selected_variables`` contains an unknown name.
             zcollection.storage.AbsentPartition: If the partition is absent
                 from the view or its reference collection.
             FileNotFoundError: If a required file is missing from an existing
                 partition.
         """
         scheme = self.partitioning.parse_relative(path)
-        names = string_tuple_or_none(selected_variables)
+        names = self._check_selected_variables(
+            string_tuple_or_none(selected_variables))
         ds, _ = _load_one_dataset(
             (scheme, []),
             base_dir=self.base_dir,
@@ -592,6 +602,9 @@ class View(WritableCollection):
             data. Without an explicit partition selection, immutable
             variables from the reference can be loaded alone.
 
+        Raises:
+            ValueError: If ``selected_variables`` contains an unknown name.
+
         Example:
             >>> view.load()
             >>> view.load(filters="time == '2020-01-01'")
@@ -603,7 +616,8 @@ class View(WritableCollection):
         array: dataset.Dataset | None = None
         datasets: list[tuple[dataset.Dataset, str]]
         selected_rows = tuple_or_none(selected_rows)
-        selected_variables = string_tuple_or_none(selected_variables)
+        selected_variables = self._check_selected_variables(
+            string_tuple_or_none(selected_variables))
         partitions = self.partitions(filters=filters,
                                      selected_rows=selected_rows,
                                      selected_partitions=selected_partitions,
@@ -827,8 +841,9 @@ class View(WritableCollection):
 
         Raises:
             ValueError: If the variable does not exist, if the variable
-                belongs to the reference collection, or if ``npartitions``
-                is below one.
+                belongs to the reference collection, if
+                ``selected_variables`` contains an unknown name, or if
+                ``npartitions`` is below one.
             PartitionErrors: If a partition failed.
 
         Notes:

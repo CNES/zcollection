@@ -388,6 +388,40 @@ class BaseCollection(abc.ABC):
         """Return whether this instance holds the collection lock."""
         return self.synchronizer.is_locked()
 
+    #: Where ``selected_variables`` names are looked up, for error messages.
+    _VARIABLES_OWNER = 'the collection'
+
+    def _known_variables(self) -> set[str]:
+        """Return the names that ``selected_variables`` can contain."""
+        return set(self.metadata.variables)
+
+    def _check_selected_variables(
+            self, names: tuple[str, ...] | None) -> tuple[str, ...] | None:
+        """Check that every selected variable exists.
+
+        Args:
+            names: Names of the selected variables, or ``None`` to select
+                all variables.
+
+        Returns:
+            The names, unchanged.
+
+        Raises:
+            ValueError: If a name is not a variable of the collection.
+        """
+        if names is None:
+            return None
+        known = self._known_variables()
+        unknown = [name for name in names if name not in known]
+        if len(unknown) == 1:
+            raise ValueError(f'The variable {unknown[0]!r} does not exist '
+                             f'in {self._VARIABLES_OWNER}.')
+        if unknown:
+            listed = ', '.join(repr(name) for name in unknown)
+            raise ValueError(f'The variables {listed} do not exist '
+                             f'in {self._VARIABLES_OWNER}.')
+        return names
+
     def variables(
         self,
         selected_variables: Iterable[str] | None = None
@@ -419,8 +453,8 @@ class BaseCollection(abc.ABC):
         selected_variables: Iterable[str] | None,
     ) -> dask.bag.core.Bag:
         """Prepare the partition loaders and build the mapping bag."""
-        selected_variables = prepare_partition_operation(
-            func, depth, selected_variables)
+        selected_variables = self._check_selected_variables(
+            prepare_partition_operation(func, depth, selected_variables))
         partitions = tuple(
             self.partitions(filters=filters,
                             selected_partitions=selected_partitions))
@@ -475,6 +509,7 @@ class BaseCollection(abc.ABC):
 
         Raises:
             TypeError: If ``func`` is not callable.
+            ValueError: If ``selected_variables`` contains an unknown name.
 
         Notes:
             Callback exceptions propagate. A callback declaring
@@ -545,7 +580,8 @@ class BaseCollection(abc.ABC):
 
         Raises:
             TypeError: If ``func`` is not callable.
-            ValueError: If ``depth`` is negative.
+            ValueError: If ``depth`` is negative, or if
+                ``selected_variables`` contains an unknown name.
 
         Notes:
             Callback exceptions propagate. A callback declaring
@@ -779,8 +815,8 @@ class WritableCollection(BaseCollection):
             The path of each partition written, relative to the collection or
             the view.
         """
-        selected_variables = prepare_partition_operation(
-            func, depth, selected_variables)
+        selected_variables = self._check_selected_variables(
+            prepare_partition_operation(func, depth, selected_variables))
         if delayed is None:
             delayed = distributed
 
@@ -1346,13 +1382,15 @@ class ReadOnlyCollection(BaseCollection):
             dataset and variable attributes from the collection schema.
 
         Raises:
-            ValueError: If the path is not a valid relative partition path.
+            ValueError: If the path is not a valid relative partition path,
+                or if ``selected_variables`` contains an unknown name.
             zcollection.storage.AbsentPartition: If the partition is absent.
             FileNotFoundError: If a required file is missing from an existing
                 partition.
         """
         self.partitioning.parse_relative(path)
-        names = string_tuple_or_none(selected_variables)
+        names = self._check_selected_variables(
+            string_tuple_or_none(selected_variables))
         dirname = fs_utils.join_path(self.partition_properties.dir, path)
         ds = storage.read_partition(dirname,
                                     self.fs,
@@ -1394,6 +1432,9 @@ class ReadOnlyCollection(BaseCollection):
             selection, a collection without written partitions can still
             return its immutable variables.
 
+        Raises:
+            ValueError: If ``selected_variables`` contains an unknown name.
+
         Warning:
             Do not reinsert a dataset loaded with ``selected_variables``.
             Omitted variables would be reset to their fill values.
@@ -1409,7 +1450,8 @@ class ReadOnlyCollection(BaseCollection):
         if delayed is None:
             delayed = distributed
 
-        selected_variables = string_tuple_or_none(selected_variables)
+        selected_variables = self._check_selected_variables(
+            string_tuple_or_none(selected_variables))
         array: dataset.Dataset | None = None
 
         if selected_rows is None:

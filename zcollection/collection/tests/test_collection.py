@@ -855,12 +855,6 @@ def test_insert(  # noqa: PLR0915
     assert zds is not None
     assert len(zds.variables) == 0
 
-    zds = zcol.load(delayed=delayed,
-                    selected_variables=['varX'],
-                    distributed=distributed)
-    assert zds is not None
-    assert len(zds.variables) == 0
-
 
 @pytest.mark.parametrize(('fs', 'create_test_data'), FILE_SYSTEM_DATASET)
 @pytest.mark.parametrize('arrays_type', ['dask_arrays', 'numpy_arrays'])
@@ -1464,9 +1458,7 @@ def test_variable_immutable(  # noqa: PLR0915
 
     assert new_arr.name not in zcol.metadata.variables
 
-    data = zcol.load(selected_variables=[new_x.name],
-                     delayed=True,
-                     distributed=True)
+    data = zcol.load(delayed=True, distributed=True)
 
     assert data is not None
 

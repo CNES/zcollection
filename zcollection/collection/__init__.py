@@ -790,7 +790,8 @@ class Collection(ReadOnlyCollection, WritableCollection):
 
         Raises:
             ValueError: If an output variable is absent or immutable,
-                or if ``npartitions`` is below one.
+                if ``selected_variables`` contains an unknown name, or if
+                ``npartitions`` is below one.
             PartitionErrors: If a partition fails.
 
         Notes:

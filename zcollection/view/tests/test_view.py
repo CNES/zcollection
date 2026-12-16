@@ -348,13 +348,6 @@ def test_view(  # noqa: PLR0915
     assert tuple(zds.variables) == ('time', 'var3')
     assert 'var3' in zds.metadata().variables.keys()
 
-    # Request a variable that does not exist.
-    zds = zview.load(delayed=delayed,
-                     selected_variables=('var55', ),
-                     distributed=distributed)
-    assert zds is not None
-    assert len(zds.variables) == 0
-
     # Load a view that is no longer synchronized with its reference collection.
     tested_fs.fs.rm(str(
         tested_fs.view.joinpath('year=2000', 'month=01', 'day=13')),

@@ -201,6 +201,10 @@ Variables and datasets
   collections and views returns no variables, consistent with the
   selection behavior of ``load`` and ``map``. Earlier releases returned
   all variables.
+* ``load``, ``read_partition``, ``map``, ``map_overlap``, and ``update``
+  raise ``ValueError`` when ``selected_variables`` names a variable that
+  does not exist in the collection, or, for a view, in the view or its
+  reference collection. Earlier releases ignored these names.
 
 Callbacks and synchronization
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
