@@ -146,7 +146,7 @@ class Indexer(abc.ABC):
     def update(self,
                collection: Collection,
                *,
-               distributed: bool,
+               distributed: bool = True,
                selected_partitions: Iterable[str] | None = None) -> None:
         """Build or update the indexer from a collection.
 
@@ -162,6 +162,7 @@ class Indexer(abc.ABC):
             collection: Collection supplying the rows to index.
             distributed: Whether to read and index partitions on Dask workers.
                 If ``False``, process partitions in the calling process.
+                Defaults to ``True``.
             selected_partitions: Relative partition paths to update, or
                 ``None`` to rebuild the indexer. Defaults to ``None``.
 
