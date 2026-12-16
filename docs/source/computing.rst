@@ -12,8 +12,8 @@ Both methods read data without modifying the collection. To write
 computed results back to variables, see :doc:`updating`. The same methods
 are also available on views.
 
-The following examples use nine consecutive days of measurements,
-divided into three segments containing three, two, and four samples.
+The following examples use nine daily samples divided into three segments
+of three, two, and four samples.
 
 .. jupyter-execute::
 
@@ -78,7 +78,9 @@ calling the function. See `Choosing NumPy or Dask arrays`_ for details.
 The ``compute`` method determines how the bag is executed. In this
 example, ``scheduler='synchronous'`` runs the computation in the calling
 process. Without an explicit scheduler, Dask uses the current client's
-cluster if one is available, or the default scheduler for Dask bags.
+cluster if one is available. Otherwise, it uses the default scheduler for
+Dask bags, which starts worker processes: in a Python script, place the
+computation under ``if __name__ == '__main__':``.
 
 
 Choosing the inputs
@@ -93,8 +95,7 @@ You can control which variables and partitions are passed to the function:
 If both ``filters`` and ``selected_partitions`` are provided, only
 partitions matching both selections are processed.
 
-To select a single variable, you can pass its name directly, for example
-``selected_variables='signal'``.
+See :doc:`loading` for more examples of partition and variable selection.
 
 For example, compute the mean using only ``signal`` and selecting
 segments 2 and 3:
@@ -173,9 +174,11 @@ The ``PartitionInfo`` object provides the following attributes:
      - Slice selecting the partition within the data the function receives:
        ``slice(None)`` without neighbors.
 
-See :doc:`partitioning` for details on how partition keys and names
+See :doc:`partitioning` for details on how partition keys and paths
 are defined.
 
+
+.. _neighboring-partitions:
 
 Using neighboring partitions
 ----------------------------
@@ -193,7 +196,7 @@ partitions are processed. However, neighboring partitions are still
 loaded when needed, even if they are not part of the selection.
 
 The function receives the entire window, while
-``partition_info.indices`` identifies the samples belonging to the
+``partition_info.indices`` identifies the rows belonging to the
 partition being processed.
 
 For the example collection, ``depth=1`` produces these windows:

@@ -6,9 +6,10 @@ a dataset is divided into partitions. It is defined when the collection is
 created and stored in its configuration, so the same scheme is used
 throughout the collection's lifetime.
 
-Each partition is identified by a key made up of ``name=value`` pairs,
-such as ``year=2022/month=01``. These keys determine both how partitions
-are organized and how they can be selected.
+Each partition is identified by its keys, ``name=value`` pairs such as
+``year=2022`` and ``month=01``. Joined with ``/``, the keys form the
+partition path, ``year=2022/month=01``. They determine both how
+partitions are organized and how they can be selected.
 
 
 By date
@@ -16,7 +17,7 @@ By date
 
 :py:class:`Date <zcollection.partitioning.date.Date>` partitions a dataset
 based on a date variable. It supports six resolutions, from years down to
-seconds, each determining the components of the partition key.
+seconds, each determining the keys of the partitions.
 
 The following example shows the keys generated for the same date at each
 resolution:
@@ -47,15 +48,15 @@ By sequence
 -----------
 
 :py:class:`Sequence <zcollection.partitioning.sequence.Sequence>` groups
-measurements according to one or more variables whose values together
-form a monotonic key.
+rows according to one or more variables whose values together increase
+monotonically.
 
 For example, satellite measurements can be partitioned by cycle and pass
 number.
 
 
-One partition per key
-~~~~~~~~~~~~~~~~~~~~~
+One partition per combination of values
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 With ``Sequence``, each distinct combination of values creates a separate
 partition.
@@ -64,22 +65,26 @@ partition.
 
     passes = zcollection.Dataset(
         variables=[
-            zcollection.Array('cycle', numpy.repeat([1, 2], 6), ('n',)),
-            zcollection.Array('pass', numpy.tile([1, 2, 3, 4, 5, 6], 2), ('n',)),
+            zcollection.Array('cycle_number', numpy.repeat([1, 2], 6), ('n',)),
+            zcollection.Array(
+                'pass_number', numpy.tile([1, 2, 3, 4, 5, 6], 2), ('n',)
+            ),
         ]
     )
 
-    scheme = partitioning.Sequence(('cycle', 'pass'))
+    scheme = partitioning.Sequence(('cycle_number', 'pass_number'))
     keys = ['/'.join(item) for item, _ in scheme.split_dataset(passes, 'n')]
     len(keys), keys[0], keys[-1]
 
-This approach creates one partition for every distinct key. A collection
-containing thousands of satellite passes can therefore have thousands
-of partitions.
+This approach creates one partition for every distinct combination of
+values. A collection containing thousands of satellite passes can
+therefore have thousands of partitions.
 
 
-Grouping keys into partitions
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.. _grouped-sequence:
+
+Grouping values into partitions
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 :py:class:`GroupedSequence
 <zcollection.partitioning.sequence.GroupedSequence>` reduces the number
@@ -91,8 +96,7 @@ Two parameters control the grouping:
 - ``size`` defines the number of values covered by each bin.
 - ``start`` determines where the bins are aligned.
 
-The last component of each partition key contains the lower bound of
-its bin.
+The last key of each partition contains the lower bound of its bin.
 
 The following example shows how changing ``start`` affects the resulting
 partitions:
@@ -101,7 +105,7 @@ partitions:
 
     for start in (1, 0):
         scheme = partitioning.GroupedSequence(
-            ('cycle', 'pass'), size=3, start=start
+            ('cycle_number', 'pass_number'), size=3, start=start
         )
         keys = [item for item, _ in scheme.split_dataset(passes, 'n')]
         bins = sorted({item[1] for item in keys})
@@ -115,19 +119,21 @@ splitting raises ``ValueError``. If the alignment can produce negative
 bounds, use a signed key type, even when the input values are unsigned.
 
 
+.. _selecting-partitions-by-key:
+
 Selecting partitions by key
 ---------------------------
 
 Partition keys are also used to select which partitions an operation
 should read or update.
 
-The ``filters`` argument accepts expressions based on the names defined
+The ``filters`` parameter accepts expressions based on the names defined
 by the partitioning scheme:
 
 .. code-block:: python
 
     collection.load(filters='year == 2022 and month == 6')
-    collection.load(filters='cycle == 2 and pass > 40')
+    collection.load(filters='cycle_number == 2 and pass_number > 40')
 
 Only the keys defined by the partitioning scheme can be used in these
 expressions. For example, a collection partitioned by year has no
@@ -135,6 +141,8 @@ expressions. For example, a collection partitioned by year has no
 
 The partitioning scheme therefore determines not only how data is
 organized, but also how precisely operations can target it.
+
+See :ref:`selecting-partitions` for the other ways to select partitions.
 
 
 Choosing a resolution
@@ -172,6 +180,7 @@ typically need to process, while keeping the number of partitions
 manageable.
 
 The same trade-off applies to sequence partitioning. ``Sequence`` creates
-one partition per distinct key, while ``GroupedSequence`` reduces the
-number of partitions by grouping values of the last variable without
-changing the variables used for partitioning.
+one partition per distinct combination of values, while
+``GroupedSequence`` reduces the number of partitions by grouping values
+of the last variable without changing the variables used for
+partitioning.

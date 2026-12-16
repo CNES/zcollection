@@ -1,7 +1,7 @@
 Getting started
 ===============
 
-This guide walks you through the basics of ZCollection: defining a collection,
+This page walks you through the basics of ZCollection: defining a collection,
 inserting data, reading it back, and adding a new variable.
 
 You'll use a swath dataset containing one line of measurements per day.
@@ -62,14 +62,16 @@ The dimensions and encoding of each variable remain fixed throughout the
 collection's lifetime:
 
 Dimensions
-    ``num_lines`` is the dimension along which the collection is partitioned.
+    ``num_lines`` is the partitioned dimension: the collection is divided
+    into partitions along it.
     Its size is set to ``-1`` because the number of lines can vary from
     one partition to another. All other dimensions have fixed sizes, and
     inserted datasets must respect them.
 
     The ``lon`` variable spans only ``num_pixels``. Its values are
-    therefore identical across partitions and are stored only once.
-    See :doc:`index` for an example of the resulting storage layout.
+    therefore identical across partitions and are stored only once, as an
+    immutable variable. See :ref:`storage-layout` for an example of the
+    resulting storage layout.
 
 Chunk sizes
     Zarr stores arrays in chunks that can be read and written individually.
@@ -93,11 +95,12 @@ Chunk sizes
     The declared size and chunk size of a dimension are fixed.
 
 ``fill_value``
-    Represents missing measurements, expressed in the variable's units.
+    Represents missing values, expressed in the variable's units.
     Values equal to ``fill_value`` are masked when the data is read.
 
 ``filters`` and ``compressor``
-    Control how values are encoded and compressed before storage.
+    Codecs that control how values are encoded and compressed before
+    storage.
 
     :py:class:`FixedScaleOffset <numcodecs.fixedscaleoffset.FixedScaleOffset>`
     encodes ``ssh`` values with millimetre precision as 16-bit integers.
@@ -106,18 +109,20 @@ Chunk sizes
 
 ``attrs``
     Stores additional information about a variable, such as its units.
-    These attributes are preserved in the collection's metadata and
+    These attributes are preserved in the collection's schema and
     restored when the data is read.
 
 
 Creating the collection
 -----------------------
 
-Creating a collection requires a schema, a partitioning variable, a
+Creating a collection requires a schema, an axis variable, a
 :py:mod:`partitioning scheme <zcollection.partitioning>`, and a directory
-where the data will be stored.
+where the data will be stored. The first dimension of the axis variable
+is the partitioned dimension.
 
-Here, the collection is partitioned by month using the ``time`` variable.
+Here, ``time`` is the axis variable, and the collection is partitioned by
+month using the same variable.
 
 .. jupyter-execute::
 
@@ -136,8 +141,9 @@ Here, the collection is partitioned by month using the ``time`` variable.
 
     list(collection.partitions(relative=True))
 
-The collection is now initialized, but contains no partitions. Its schema
-is stored in the ``.zcollection`` file and can be read later using
+The collection is now initialized, but contains no partitions. Its
+configuration, which includes the schema and the partitioning scheme, is
+stored in the ``.zcollection`` file and can be read later using
 :py:func:`open_collection <zcollection.open_collection>`.
 
 
@@ -185,8 +191,7 @@ Insert 59 days of measurements, covering January and February 2022:
 :py:meth:`insert <zcollection.collection.Collection.insert>` uses the
 partitioning scheme to split the dataset into monthly partitions.
 
-``distributed=False`` runs the operation without a Dask cluster, as in
-every example in this guide.
+``distributed=False`` runs the operation without a Dask cluster.
 
 Now insert another batch of measurements for April:
 
@@ -198,7 +203,7 @@ Now insert another batch of measurements for April:
 The collection now contains three monthly partitions.
 
 
-Reading data
+Loading data
 ------------
 
 :py:meth:`load <zcollection.collection.Collection.load>` reads the
@@ -229,11 +234,11 @@ back may differ slightly from the originals.
     loaded.variables['ssh'].values[0, :3]
 
 Selecting partitions
-^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~
 
 You can load only part of a collection by selecting its partitions.
 
-The ``filters`` argument selects partitions using their keys. With the
+The ``filters`` parameter selects partitions using their keys. With the
 monthly partitioning used here, these are ``year`` and ``month``.
 
 For example, to load only April 2022:
@@ -301,9 +306,9 @@ of its partition is calculated.
 
 .. jupyter-execute::
 
-    def anomaly(zds: zcollection.Dataset) -> dict[str, numpy.ndarray]:
+    def anomaly(ds: zcollection.Dataset) -> dict[str, numpy.ndarray]:
         """Compute the departure of a height from the mean of its partition."""
-        height = zds.variables['ssh'].values
+        height = ds.variables['ssh'].values
         return {'anomaly': (height - height.mean()).astype('float32')}
 
 
@@ -327,6 +332,13 @@ Where to go next
 :doc:`inserting`
     Insert new data, or replace or merge data in existing partitions.
 
+:doc:`managing`
+    Add and remove dimensions and variables.
+
+:doc:`loading`
+    Select the partitions and variables to read, and choose NumPy or Dask
+    arrays.
+
 :doc:`indexers`
     Find and load rows by variable values or by geographic area, without
     reading every partition.
@@ -336,9 +348,6 @@ Where to go next
 
 :doc:`updating`
     Update variables using computed values or values from another dataset.
-
-:doc:`managing`
-    Add and remove dimensions and variables.
 
 :doc:`auto_examples/index`
     Explore complete examples, including how to store derived variables

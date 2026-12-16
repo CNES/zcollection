@@ -24,8 +24,9 @@ The same behavior applies to the ``update``, ``update_from``,
 calling process. In ``PartitionErrors``, these variables are identified
 by ``.immutable``.
 
-The following examples use the same daily measurements as :doc:`updating`,
-with a function that deliberately fails on segment 2.
+The following examples use nine daily samples divided into three segments
+of three, two, and four samples. The function used in these examples
+deliberately fails on segment 2.
 
 .. jupyter-execute::
 
@@ -116,7 +117,8 @@ The last line of each traceback contains the error type and message:
 
 The ``PartitionErrors`` message includes the names of up to ten failed
 partitions, the number of additional failures, and the traceback of the
-first failure in partition selection order.
+first failed partition in collection order, regardless of the order in
+which tasks finish.
 
 The original exception objects are not returned to the caller.
 
@@ -125,6 +127,8 @@ Some operations give ``completed`` a specific meaning:
 - After a failed ``View.is_synced``, it lists partitions found out of sync.
 - After a failed ``validate_partitions`` check, it lists invalid
   partitions found during the check. None of these partitions is repaired.
+- After a failed ``add_variable``, it lists the partitions that received
+  the array before the cleanup attempt.
 
 ``update``, ``copy``, ``add_variable``, ``drop_variable``, and
 ``drop_partitions`` skip partitions missing from storage. Skipped
@@ -167,109 +171,7 @@ Consequently, some partitions following the failed one may already
 have been written, even with ``stop_on_error=True``.
 
 
-Retrying failed operations
---------------------------
-
-Once the cause of a failure has been resolved, the recovery procedure
-depends on the operation.
-
-Updating variables
-~~~~~~~~~~~~~~~~~~
-
-For ``update``, use the paths in ``failed`` and ``not_attempted`` to
-retry failed partitions and process those that were skipped.
-
-For example, after fixing the function that failed on segment 2:
-
-.. jupyter-execute::
-
-    def double(ds):
-        return {'doubled': ds['signal'].values * 2}
-
-
-    collection.update(
-        double,
-        variables=('doubled',),
-        delayed=False,
-        distributed=False,
-        selected_partitions=[*report.failed, *report.not_attempted],
-    )
-
-A failed ``update`` or ``update_from`` can leave a partition partially
-updated. If an error occurs while writing its variables, those written
-before the failure retain their new values.
-
-Retrying the operation writes all the variables again.
-
-If the function reads a variable that it also writes, the retry may
-use values already modified by the failed attempt. Such functions must
-therefore produce the same result when executed more than once.
-
-Inserting data
-~~~~~~~~~~~~~~
-
-To retry ``insert``, insert the original dataset again, or select only
-the rows belonging to failed and not attempted partitions.
-
-Reinserting the entire dataset also rewrites partitions that completed
-successfully.
-
-When using a merge callable, this produces the same result only if
-applying the callable more than once does not change the result.
-
-Managing variables and partitions
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-A failed ``add_variable`` attempts to remove the arrays it created.
-If this cleanup also fails, the variable remains declared in the schema.
-
-The ``completed`` attribute identifies the partitions that received
-the array before the cleanup attempt. See :doc:`managing` for details
-on recovery.
-
-A failed ``drop_variable`` can be completed by calling it again.
-
-To retry ``drop_partitions``, pass the paths from ``failed`` and
-``not_attempted`` to ``selected_partitions``, as for ``update``.
-
-You can also retry with the same ``filters`` and ``timedelta``, since
-removed partitions are no longer listed. However, ``timedelta`` is
-evaluated again at the time of the retry, which may select additional
-partitions.
-
-To retry ``copy``, remove the target collection or choose another
-destination.
-
-Recovering views
-~~~~~~~~~~~~~~~~
-
-To retry ``View.sync``, call it again with the same ``filters``.
-Partitions already synchronized are skipped.
-
-After an interruption, first call ``validate_partitions(fix=True)``
-to rewrite any partition left partially written.
-
-The ``.checksum`` array records the reference axis from which a
-partition was written. If this array is missing,
-``validate_partitions(fix=True)`` rewrites the partition.
-
-``View.is_synced`` raises ``PartitionErrors`` when it cannot check
-a partition.
-
-If ``create_view`` fails, the new view remains with the partitions
-that were successfully created.
-
-To recover it:
-
-1. Open the view using :py:func:`~zcollection.open_view`.
-2. Call ``validate_partitions(fix=True)`` to repair partitions left
-   partially written.
-3. Call ``sync(filters=view.filters)`` to synchronize the remaining
-   partitions.
-
-The ``filters`` argument is important here: calling ``sync()``
-without it synchronizes every partition of the reference collection.
-
+.. _errors-before-processing:
 
 Errors raised before processing partitions
 ------------------------------------------
@@ -283,9 +185,6 @@ For example, ``ValueError`` is raised when:
 - ``npartitions`` is less than 1.
 - ``update_from`` cannot find a required partition.
 - ``copy`` targets a non-empty location.
-
-If the function passed to ``update`` fails while its output variables
-are being inferred, the error is reported as a ``RuntimeError``.
 
 For example, an invalid ``npartitions`` value raises ``ValueError``
 directly:
@@ -303,8 +202,8 @@ directly:
 What happens after a failure
 ----------------------------
 
-Understanding how operations modify storage is important when
-recovering from failures or interruptions.
+This section describes the state left in storage after a failure or an
+interruption.
 
 Locks
 ~~~~~
@@ -325,9 +224,7 @@ even if some tasks are still writing.
 With ``distributed=False``, an interruption stops the partition
 currently being processed.
 
-The ``copy`` operation only acquires the lock provided through its
-``synchronizer`` argument. This synchronizer is also assigned to the
-new collection.
+See `Recovering a failed copy`_ for the synchronizer used by ``copy``.
 
 Partition index
 ~~~~~~~~~~~~~~~
@@ -341,20 +238,7 @@ or partially removed.
 
 For ``copy``, this refers to the partitions of the new collection.
 
-Inserting and replacing partitions
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-When inserting a new partition, ``insert`` writes it directly to its
-destination. If writing fails, the new partition is removed.
-
-Replacing an existing partition follows a different process:
-
-1. The new or merged partition is written to a temporary directory.
-2. The existing partition is removed.
-3. The temporary partition is moved into its place.
-
-An error before the move leaves the existing partition unchanged.
-An error during the move can leave the partition incomplete or absent.
+To find these partitions, see :ref:`validating-partitions`.
 
 Lost Dask workers
 ~~~~~~~~~~~~~~~~~
@@ -368,5 +252,82 @@ reported as failed when worker losses exceed the configured limit.
 If a worker is lost while writing, the partition may be left in an
 unknown state.
 
-Use :py:meth:`~zcollection.collection.Collection.validate_partitions`
-to identify partitions that can no longer be read.
+Use ``validate_partitions`` to identify partitions that can no longer be
+read. See :ref:`validating-partitions`.
+
+
+.. _failures-retry:
+
+Retrying failed operations
+--------------------------
+
+Once the cause of a failure has been resolved, operations that accept
+``selected_partitions`` can be retried on the partitions listed in
+``failed`` and ``not_attempted``.
+
+Before retrying, check the recovery instructions for the operation:
+
+- ``update`` and ``update_from``: :ref:`update-failures`.
+- ``insert``: :ref:`insertion-failures`.
+- ``drop_partitions``: :ref:`removal-failures`.
+- ``add_variable`` and ``drop_variable``:
+  :ref:`variable-management-failures`.
+
+For example, after fixing the function that failed on segment 2:
+
+.. jupyter-execute::
+
+    def double(ds):
+        return {'doubled': ds['signal'].values * 2}
+
+
+    collection.update(
+        double,
+        variables=('doubled',),
+        delayed=False,
+        distributed=False,
+        selected_partitions=[*report.failed, *report.not_attempted],
+    )
+
+Recovering a failed copy
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+``copy`` cannot write to a non-empty location. To retry a failed copy,
+remove the partial copy if one was created, or choose another empty
+location.
+
+The ``copy`` operation only acquires the lock provided through its
+``synchronizer`` parameter. This synchronizer is also assigned to the
+new collection.
+
+Recovering views
+~~~~~~~~~~~~~~~~
+
+To retry ``View.sync``, call it again with the same ``filters``.
+Partitions already synchronized are skipped.
+
+After an interruption, first call ``validate_partitions(fix=True)``
+to repair invalid partitions. Rebuilding a partition resets the view's
+variables in that partition to their initial values, as after
+``add_variable``. See :ref:`validating-partitions` for details.
+
+The ``.checksum`` array records the axis values of the reference
+partition from which a view partition was written. A partition without
+this array is invalid.
+
+``View.is_synced`` raises ``PartitionErrors`` when it cannot check
+a partition.
+
+If ``create_view`` fails, the new view remains with the partitions
+that were successfully created.
+
+To recover it:
+
+1. Open the view using :py:func:`~zcollection.open_view`.
+2. Call ``validate_partitions(fix=True)`` to repair partitions left
+   partially written.
+3. Call ``sync(filters=view.filters)`` to synchronize the remaining
+   partitions.
+
+Without ``filters``, ``sync()`` synchronizes every partition of the
+reference collection.

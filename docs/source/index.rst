@@ -67,14 +67,13 @@ Concepts
 Partition
     A subset of the dataset stored as a Zarr group. The
     :py:mod:`partitioning <zcollection.partitioning>` scheme determines how
-    measurements are grouped into partitions and how those partitions are
-    named.
+    rows are grouped into partitions and how their paths are built.
 
     Partitions can be organized :py:class:`by date
     <zcollection.partitioning.date.Date>`, such as
     ``year=2022/month=01``, or :py:class:`by sequences of variable values
     <zcollection.partitioning.sequence.Sequence>`, such as
-    ``cycle=2/pass=42``.
+    ``cycle_number=2/pass_number=42``. See :doc:`partitioning`.
 
 Partition index
     A record of the partitions known to a collection or a view. See
@@ -83,13 +82,14 @@ Partition index
 
 Indexer
     A tool for finding rows by the values of one or more variables.
-    It records keys and row intervals in a separate Parquet file, allowing
-    collections and views to load matching measurements. See :doc:`indexers`.
+    It records groups of consecutive rows and their field values in a
+    Parquet file, allowing collections and views to load the matching rows.
+    See :doc:`indexers`.
 
 Immutable variable
-    A variable that does not span the dimension used to partition the
-    collection. Its values are identical across partitions and are stored
-    only once, in the ``.immutable`` directory.
+    A variable that does not span the partitioned dimension. Its values are
+    identical across partitions and are stored only once, in the
+    ``.immutable`` directory. See :doc:`managing`.
 
 Merge strategy
     Determines how new data is handled when it is inserted into an existing
@@ -99,13 +99,16 @@ Merge strategy
     combine the two. ZCollection provides
     :py:func:`merge_time_series
     <zcollection.merging.time_series.merge_time_series>` for this purpose.
+    See :doc:`inserting`.
 
 View
     A set of variables computed from a collection and stored in a separate
-    directory. A :py:class:`view <zcollection.view.View>` references its
-    source collection in read-only mode and stores its own variables using
-    the same partition names.
+    directory. A :py:class:`view <zcollection.view.View>` accesses its
+    reference collection in read-only mode and stores its own variables using
+    the same partition paths. See :doc:`auto_examples/ex_view`.
 
+
+.. _storage-layout:
 
 Storage layout
 --------------
@@ -141,12 +144,28 @@ Array chunks are stored in files named with a ``c`` prefix followed by
 dot-separated indices, such as ``c.0`` or ``c.0.0``.
 
 
+.. _execution:
+
 Execution
 ---------
 
 By default, operations that accept a ``distributed`` parameter use a
 Dask cluster (``distributed=True``). Set ``distributed=False`` to run
 them without a cluster.
+
+With ``distributed=True``, operations that write or check partitions,
+such as ``insert``, ``update``, and ``drop_partitions``, process each
+partition in a separate Dask task. The ``npartitions`` parameter limits
+the number of submitted tasks that have not yet finished. By default,
+this limit is the number of Dask workers, except for ``insert``, where
+it is 1.
+
+With ``distributed=False``, these operations process partitions
+sequentially in the calling process, regardless of ``npartitions``.
+
+With ``distributed=True``, if there is no current Dask client,
+ZCollection creates a local client with workers running in the calling
+process. ZCollection leaves this client open for subsequent operations.
 
 The ``map`` and ``map_overlap`` methods return a
 :py:class:`dask.bag.Bag`, allowing you to choose how the results are
@@ -161,8 +180,8 @@ See :doc:`auto_examples/ex_without_dask` for examples of reading, updating,
 and mapping a collection without a Dask cluster.
 
 
-Loading data
-------------
+NumPy and Dask arrays
+---------------------
 
 The ``delayed`` parameter controls when data is read and which type of
 arrays are returned:
@@ -179,8 +198,9 @@ arrays with ``distributed=True`` and NumPy arrays with
 
 For ``map`` and ``map_overlap``, ``delayed=True`` is the default.
 
-See :doc:`computing` and :doc:`updating` for more information about
-function arguments, overlap windows, and execution options.
+See :doc:`loading` for reading data, and :doc:`computing` and
+:doc:`updating` for function arguments, overlap windows, and execution
+options.
 
 
 File systems

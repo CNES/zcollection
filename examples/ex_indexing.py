@@ -3,7 +3,7 @@ Indexing measurements by station
 ================================
 
 Each measurement row contains two station codes. Find the rows associated
-with station 10 or 20, inspect their slices, and update the indexer after
+with station 10 or 20, inspect their fragments, and update the indexer after
 inserting another day of measurements. See :doc:`/indexers` for details.
 """
 
@@ -17,8 +17,8 @@ from zcollection.indexers import VariableIndexer
 from zcollection.partitioning import Sequence
 
 # %%
-# Build the index
-# ---------------
+# Building the indexer
+# ---------------------
 #
 # The first day has four measurements (IDs 100 to 103).
 # Measurement 101 includes both stations 10 and 20.
@@ -39,16 +39,16 @@ indexer = VariableIndexer(path=path, variables=('station', ))
 indexer.update(collection, distributed=False)
 
 # %%
-# Inspect the intervals for a day
-# -------------------------------
+# Inspecting the fragments of a day
+# ---------------------------------
 #
 # Station 10 occupies rows 0 and 1. Station 20 occupies rows 1 and 2.
 for (station, ), span in indexer.for_partition('day=1'):
     print(station, span)
 
 # %%
-# Load measurements for either station
-# -------------------------------------
+# Loading measurements for either station
+# ----------------------------------------
 #
 # Open the saved index file and query the station field. The fragments for
 # stations 10 and 20 overlap at row 1, which is loaded only once.
@@ -61,10 +61,10 @@ assert rows is not None
 print(rows['measurement_id'].values)
 
 # %%
-# Add a day of measurements
-# -------------------------
+# Adding a day of measurements
+# ----------------------------
 #
-# Update the index for the partitions written by the insert. Running the
+# Update the indexer for the partitions written by the insert. Running the
 # same query again now includes measurement 105 from day 2.
 next_day = xarray.Dataset({
     'day': ('row', [2, 2]),

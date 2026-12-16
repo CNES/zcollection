@@ -28,6 +28,9 @@ if TYPE_CHECKING:
 # --------------------------
 #
 # Start by creating a sample dataset that will be used throughout the example.
+# The dataset contains 61 rows from January to June 2000: a ``time``
+# variable along ``num_lines``, and two floating-point variables, ``var1``
+# and ``var2``, along ``num_lines`` and ``num_pixels``.
 def create_dataset() -> zcollection.Dataset:
     """Create a dataset to record."""
     generator: Iterator[zcollection.Dataset] = \
@@ -66,7 +69,7 @@ collection: zcollection.Collection = zcollection.create_collection(
 
 # %%
 # The collection's configuration records its variables, dimensions, and
-# storage settings. ZCollection uses this metadata to ensure that future
+# storage settings. ZCollection uses this configuration to ensure that future
 # insertions remain compatible with the collection.
 #
 # .. note::
@@ -130,6 +133,7 @@ collection.load(
 
 # %%
 # If no partition matches the selection, ``load`` returns ``None``.
+# See :doc:`/loading` for details.
 assert collection.load(filters='year == 2002 and month == 2') is None
 
 # %%
@@ -162,6 +166,7 @@ collection.add_variable(zds.metadata().variables['var2'])
 # %%
 # The new variable is initialized with its fill value. Values equal
 # to this fill value are masked when the collection is read.
+# See :doc:`/managing` for details.
 zds = collection.load()
 assert zds is not None
 zds.variables['var2'].values
@@ -178,10 +183,10 @@ zds.variables['var2'].values
 # mapping variable names to their computed arrays.
 #
 # In this example, ``var2`` is set to 1 wherever ``var1`` has defined
-# values.
-def ones(zds) -> dict[str, numpy.ndarray]:
+# values. See :doc:`/updating` for details.
+def ones(ds) -> dict[str, numpy.ndarray]:
     """Returns a variable with ones everywhere."""
-    return {'var2': zds.variables['var1'].values * 0 + 1}
+    return {'var2': ds.variables['var1'].values * 0 + 1}
 
 
 collection.update(ones)  # type: ignore[arg-type]
@@ -196,8 +201,9 @@ zds.variables['var2'].values
 # ----------------------------
 #
 # Some computations require information from neighboring partitions.
-# With ``depth=1``, ``update`` loads one neighboring partition on each
-# side of the partition being processed.
+# With ``depth=1``, ``update`` loads up to one neighboring partition on
+# each side of the partition being processed. See
+# :ref:`update-neighboring-partitions` for details.
 #
 # A function declaring ``partition_info`` receives information about
 # the processed partition, including its position within the window.
@@ -246,7 +252,8 @@ zds.variables['var2'].values
 # to each partition without modifying the collection.
 #
 # It returns a Dask bag containing the partition keys and the results
-# of the function. Call ``compute()`` to execute the computation.
+# of the function. Call ``compute`` to execute the computation.
+# See :doc:`/computing` for details.
 #
 # For example, calculate the mean of ``var1 + var2`` in each partition:
 for partition, array in collection.map(lambda ds: (  # type: ignore[arg-type]

@@ -13,9 +13,8 @@ own variables.
 
 To display a progress bar during an update, see :doc:`progress`.
 
-The following examples use the same nine daily measurements as
-:doc:`computing`, divided into three segments containing three, two,
-and four samples.
+The following examples use nine daily samples divided into three segments
+of three, two, and four samples.
 
 .. jupyter-execute::
 
@@ -68,8 +67,7 @@ Writing a computed variable
 
 Before updating a variable, it must already exist in the collection.
 Use :py:meth:`~zcollection.collection.Collection.add_variable` to add
-it to every partition, initially filled with its fill value.
-See :doc:`managing` for details.
+it to every partition. See :doc:`managing` for its initial values.
 
 The function passed to ``update`` receives the dataset of one partition
 and returns a dictionary mapping variable names to their computed arrays.
@@ -105,9 +103,8 @@ In this example, ``delayed=False`` loads the variables into NumPy arrays
 before calling the function, while ``distributed=False`` runs the
 operation without a Dask cluster.
 
-By default, ``distributed=True`` executes each partition update in a
-separate Dask task, with at most ``npartitions`` tasks in progress at
-once. See :doc:`failures` for details on handling errors.
+If one or more partitions fail, ``update`` raises
+:py:class:`~zcollection.PartitionErrors`. See `Handling update failures`_.
 
 As with ``map`` in :doc:`computing`, additional positional and keyword
 arguments are forwarded to the function. A function declaring a
@@ -127,6 +124,8 @@ to process:
 
 When both ``filters`` and ``selected_partitions`` are provided, only
 partitions matching both selections are updated.
+
+See :doc:`loading` for more examples of partition and variable selection.
 
 For example, update ``doubled`` with three times the value of
 ``signal``, but only in segment 2:
@@ -170,9 +169,12 @@ automatically:
 
     collection.update(double, delayed=False, distributed=False)
 
-See :doc:`failures` for details on errors that occur during the
-initial call.
+If the function fails during this initial call, ``update`` raises
+``RuntimeError`` before writing any partition. See
+:ref:`errors-before-processing` for the other errors raised this way.
 
+
+.. _update-neighboring-partitions:
 
 Using neighboring partitions
 ----------------------------
@@ -180,13 +182,9 @@ Using neighboring partitions
 Some computations require data from neighboring partitions, such as
 a moving average across partition boundaries.
 
-The ``depth`` parameter enables this behavior, following the same
-principle as ``map_overlap`` in :doc:`computing`.
-
-Each function call receives a window containing the partition being
-processed and up to ``depth`` neighboring partitions on either side.
-Neighbors are loaded even if they are excluded by ``filters`` or
-``selected_partitions``.
+With ``depth``, each function call receives a window containing the
+partition being processed and its neighbors, as with ``map_overlap``.
+See :ref:`neighboring-partitions`.
 
 Although the function receives the entire window, only the partition
 being processed is updated.
@@ -236,6 +234,8 @@ values for the processed partition only. Use
    neighboring partitions that another task has already updated.
 
 
+.. _update-from-dataset:
+
 Writing values from a dataset
 -----------------------------
 
@@ -271,12 +271,15 @@ in segment 2, matching rows by their ``time`` values:
 
     show('doubled')
 
+Each input row must belong to an existing partition. Otherwise,
+``update_from`` raises ``ValueError`` before writing any partition.
+
 Each input row must match an existing row. If a value of ``align_on``
 has no match, or appears more than once among the stored or input rows
 of a partition, that partition fails.
 
-See :doc:`failures` for details on how these errors are reported.
 
+.. _updating-views:
 
 Updating a view
 ---------------
@@ -286,7 +289,7 @@ A view stores its data in a separate directory and references a
 collection in read-only mode.
 
 A function passed to ``view.update`` can access variables from both
-the view and its source collection, but the computed values are written
+the view and its reference collection, but the computed values are written
 only to the view.
 
 For example, create a view with a ``centered`` variable containing
@@ -314,3 +317,40 @@ the difference between each measurement and the mean of its partition:
 
     view.update(center, variables=('centered',), delayed=False, distributed=False)
     show('centered', view)
+
+
+.. _update-failures:
+
+Handling update failures
+------------------------
+
+If one or more partitions fail, ``update`` and ``update_from`` raise
+:py:class:`~zcollection.PartitionErrors`. See :doc:`failures` for details
+on the failure report.
+
+A failed ``update`` or ``update_from`` can leave a partition partially
+updated. If an error occurs while writing its variables, those written
+before the failure retain their new values.
+
+Retrying the operation writes all of its output variables again.
+
+To retry ``update``, pass the paths from ``failed`` and
+``not_attempted`` to ``selected_partitions``. See
+:ref:`failures-retry` for an example.
+
+If the function reads a variable that it also writes, the retry may
+use values already modified by the failed attempt. Such functions must
+therefore produce the same result when executed more than once.
+
+``update_from`` does not accept ``selected_partitions``. To retry it,
+call it again with the same dataset, or with only the rows belonging
+to the failed and not attempted partitions. The method writes the
+values of the dataset, so calling it again gives the same result.
+
+
+Distributed execution
+---------------------
+
+By default, ``update`` and ``update_from`` process each partition in a
+separate Dask task. See :ref:`execution` for details on Dask execution
+and ``npartitions``.

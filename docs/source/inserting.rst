@@ -73,8 +73,13 @@ You can retrieve these paths using
 Partition paths can also be passed to ``selected_partitions`` in
 operations such as ``load`` and ``update``.
 
+If the inserted dataset omits a variable that spans the partitioned
+dimension, ``insert`` writes its fill value for the inserted rows. To
+modify only some variables of existing rows, see :ref:`update-from-dataset`.
+
 If one or more partitions fail during insertion, ``insert`` raises
-:py:class:`~zcollection.PartitionErrors`. See :doc:`failures` for details.
+:py:class:`~zcollection.PartitionErrors`. See
+`Handling insertion failures`_.
 
 
 Inserting into existing partitions
@@ -118,7 +123,7 @@ To preserve existing data, provide a merge function through the
 
 ZCollection provides
 :py:func:`~zcollection.merging.time_series.merge_time_series`, which
-replaces existing measurements within the time span of the inserted
+replaces existing rows within the time span of the inserted
 data while keeping those outside it.
 
 To illustrate this behavior, insert the first dataset again, then
@@ -141,28 +146,56 @@ Additional keyword arguments passed to ``insert`` are forwarded to the
 merge function, provided they are not parameters of ``insert`` itself.
 For example, ``merge_time_series`` accepts a ``tolerance`` argument.
 
-Be careful with arguments already supplied positionally to the merge
-function. Passing one of them as a keyword, such as ``axis``, causes
+``insert`` already supplies some arguments of the merge function
+positionally. Passing one of them as a keyword, such as ``axis``, causes
 each affected partition to fail with a ``TypeError``, reported through
 :py:class:`~zcollection.PartitionErrors`.
 
 
-Inserting with Dask
--------------------
+.. _insertion-failures:
 
-By default, ``insert`` uses a Dask cluster (``distributed=True``).
-Each partition is written in a separate task on the cluster associated
-with the current Dask client.
+Handling insertion failures
+---------------------------
 
-The ``npartitions`` parameter controls how many partition tasks can run
-concurrently. Initially, ``insert`` submits up to ``npartitions`` tasks,
-then submits another whenever one finishes.
+If one or more partitions fail, ``insert`` raises
+:py:class:`~zcollection.PartitionErrors`. See :doc:`failures` for details
+on the failure report.
 
-The default is ``npartitions=1``. Setting it to ``None`` uses the number
-of Dask workers instead.
+When inserting a new partition, ``insert`` writes it directly to its
+destination. If writing fails, the new partition is removed.
 
-For example, to insert data using a cluster with four workers and up
-to eight concurrent partition tasks:
+Replacing an existing partition follows a different process:
+
+1. The new or merged partition is written to a temporary directory.
+2. The existing partition is removed.
+3. The temporary partition is moved into its place.
+
+If writing the temporary partition fails, the temporary directory is
+removed and the existing partition remains unchanged. An error while
+removing the existing partition or moving the new one can leave the
+partition incomplete or absent.
+
+To retry ``insert``, insert the original dataset again, or select only
+its rows belonging to partitions listed in ``failed`` and
+``not_attempted``.
+
+Reinserting the entire dataset also rewrites partitions that completed
+successfully.
+
+When using a merge function, this produces the same result only if
+applying the function more than once does not change the result.
+
+
+Distributed execution
+---------------------
+
+By default, ``insert`` processes one partition at a time
+(``npartitions=1``). Set ``npartitions=None`` to use the number of Dask
+workers. See :ref:`execution` for details on Dask execution and
+``npartitions``.
+
+For example, to insert data with four Dask workers and
+``npartitions=8``:
 
 .. code-block:: python
 
@@ -171,8 +204,8 @@ to eight concurrent partition tasks:
     with Client(n_workers=4):
         collection.insert(first, npartitions=8)
 
-Within each task, the variables of a partition are written in parallel
-using the threads of its Dask worker.
+Within each task, the variables of the partition are written in parallel
+using the threads of the Dask worker.
 
 To display a progress bar during insertion, with or without Dask, see
 :doc:`progress`.

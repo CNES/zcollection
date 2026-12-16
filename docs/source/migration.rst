@@ -49,8 +49,7 @@ Migrating a collection
 ----------------------
 
 :py:func:`zcollection.migration.migrate` reads an existing collection
-and writes its contents to a new location. The source collection is
-never modified by the migration.
+and writes its contents to a new location.
 
 The migration utilities are available through ``zcollection.migration``
 and do not need to be imported by applications that only read
@@ -71,7 +70,7 @@ Each partition is copied variable by variable into Zarr 3.
 The migration preserves:
 
 - Variable dimensions, attributes, and fill values.
-- Compressors and filters.
+- Compressors and encoding filters.
 - The original chunking.
 - The values and masks returned when reading each variable.
 
@@ -79,11 +78,11 @@ Immutable variables are migrated once, under ``.immutable``.
 
 Before copying data, ``migrate`` and ``migrate_view`` inspect the source
 schema and log a message at ``WARNING`` level listing variables whose data
-types use storage formats that are not yet standardized in Zarr V3, as
+types use storage formats that are not yet standardized in Zarr 3, as
 reported by the installed Zarr version. The message includes variable names
 and NumPy dtypes, including immutable variables for collections, without
 reading array values. For example, ``S1`` and ``S7`` identify fixed-length
-byte strings. Migration proceeds without changing the source collection.
+byte strings. The message does not stop the migration.
 However, future Zarr versions or other Zarr libraries may not be able to
 read these variables from the migrated collection. Zarr may also emit its
 own warnings during the copy.
@@ -139,7 +138,7 @@ partition selection parameters:
 - ``selected_partitions`` selects partitions by their relative paths.
 
 When both are provided, only partitions matching both selections
-are processed.
+are processed. See :ref:`selecting-partitions` for examples.
 
 For example:
 
@@ -221,8 +220,6 @@ properties variable by variable.
 - Variable attributes and fill values.
 - Dimensions and chunking.
 
-With Dask, ``npartitions`` limits how many partitions are checked at once.
-
 The check must be called explicitly; migration does not run it
 automatically.
 
@@ -267,8 +264,8 @@ present, it logs a warning identifying the affected array.
    missing from the source, reading both collections may therefore
    produce identical values even though data has been lost.
 
-   Comparing values alone cannot detect this situation. Pay attention
-   to warnings about missing source chunks when verifying a migration.
+   Comparing values alone cannot detect this situation. When verifying a
+   migration, check the warnings about missing source chunks.
 
 
 Removing migrated partitions
@@ -302,29 +299,19 @@ additional files stored alongside them.
 Distributed execution
 ---------------------
 
-By default, migration uses a Dask cluster (``distributed=True``).
-Each partition is processed in a separate task on the cluster associated
-with the current Dask client.
+By default, ``migrate``, ``check``, and ``prune``, along with their
+view equivalents (``migrate_view``, ``check_view``, and ``prune_view``),
+process each partition in a separate Dask task.
+See :ref:`execution` for details on Dask execution and ``npartitions``.
 
-The ``npartitions`` parameter controls how many partition tasks can run
-concurrently. Each operation initially submits up to ``npartitions`` tasks,
-then submits another whenever one finishes.
-
-By default, ``npartitions=None`` uses the number of Dask workers. This
-parameter is available for ``migrate``, ``check``, and ``prune``, as well
-as their view equivalents: ``migrate_view``, ``check_view``, and
-``prune_view``.
-
-For example, to process up to two partitions concurrently:
+For example, to set the limit to two partition tasks:
 
 .. code-block:: python
 
     outcome = migration.migrate(source, target, npartitions=2)
     outcome = migration.migrate_view(view_source, view_target, npartitions=2)
 
-Set ``distributed=False`` to execute the operation in the calling
-process instead. Partitions then run sequentially regardless of
-``npartitions``:
+To run the migration in the calling process:
 
 .. code-block:: python
 
@@ -357,7 +344,7 @@ Views created by earlier releases also remain readable but cannot be
 modified with the current release.
 
 Opening an older view produces a warning referring to ``migrate_view``.
-If its reference collection also uses the old format, opening the
+If its reference collection also uses the Zarr 2 format, opening the
 view produces two warnings, one for each.
 
 The following operations are unavailable on an older view:
@@ -367,6 +354,7 @@ The following operations are unavailable on an older view:
 - ``reindex``
 - ``sync``
 - ``update``
+- ``update_from``
 
 They raise :py:class:`io.UnsupportedOperation`.
 
@@ -397,7 +385,7 @@ the original view.
 :py:func:`zcollection.migration.migrate_view`,
 :py:func:`zcollection.migration.check_view`, and
 :py:func:`zcollection.migration.prune_view` support ``filters`` and
-``selected_partitions``, using the partitioning scheme of the referenced
+``selected_partitions``, using the partitioning scheme of the reference
 collection.
 
 The view migration API also provides the equivalent operations for
@@ -454,10 +442,6 @@ location. This avoids another complete transfer of the data.
 Additional files
 ~~~~~~~~~~~~~~~~
 
-Remember that migration does not copy files outside the collection
-model, such as custom indexes or catalogues stored at its root.
-
-These files must be handled separately.
-
-When renaming a local collection, any such files remain with the
-original directory, now moved to the backup path.
+When renaming a local collection, files outside the collection model,
+such as custom indexes, remain in the original directory, now moved to
+the backup path.

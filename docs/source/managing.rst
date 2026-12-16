@@ -13,8 +13,8 @@ removing dimensions and variables:
 - :py:meth:`~zcollection.collection.Collection.drop_dimension` removes a
   dimension.
 
-The following examples use nine daily measurements divided into three
-segments containing three, two, and four samples.
+The following examples use nine daily samples divided into three segments
+of three, two, and four samples.
 
 .. jupyter-execute::
 
@@ -58,7 +58,7 @@ Adding a dimension
 ------------------
 
 :py:meth:`~zcollection.collection.Collection.add_dimension` declares a
-new dimension in the collection's configuration. It does not modify any
+new dimension in the collection's schema. It does not modify any
 partition.
 
 Choose a unique name and a fixed size for the dimension. You can also
@@ -77,8 +77,7 @@ Adding a variable
 -----------------
 
 :py:meth:`~zcollection.collection.Collection.add_variable` adds a variable
-to the collection's schema and creates its array, initialized with its
-fill value.
+to the collection's schema and creates its array in every partition.
 
 The new variable must have a unique name and use only dimensions
 declared by the collection.
@@ -136,7 +135,7 @@ Removing a dimension
 --------------------
 
 :py:meth:`~zcollection.collection.Collection.drop_dimension` removes an
-unused dimension from the collection's configuration. Remove any
+unused dimension from the collection's schema. Remove any
 collection variables that use it first. The partitioned dimension cannot
 be removed.
 
@@ -150,11 +149,13 @@ Now that ``quality`` has been removed, remove the ``band`` dimension:
 .. note::
 
    The check for unused dimensions covers only the collection's variables.
-   If a dimension is used by a view, remove the view variables that use
-   it before removing the dimension from the collection. Existing view
-   variables remain readable and updatable after the dimension is removed,
-   but new view variables cannot use it.
+   If a dimension is used by a :doc:`view <auto_examples/ex_view>`, remove
+   the view variables that use it before removing the dimension from the
+   collection. Existing view variables remain readable and updatable after
+   the dimension is removed, but new view variables cannot use it.
 
+
+.. _view-variables:
 
 Managing variables in views
 ---------------------------
@@ -169,17 +170,21 @@ After adding a dimension to the collection, reopen the view with
 Views cannot contain immutable variables: every variable of a view
 must span the partitioned dimension.
 
-A view also cannot remove variables belonging to its source collection,
+A view also cannot remove variables belonging to its reference collection,
 which it references in read-only mode.
 
+
+.. _variable-management-failures:
 
 Handling variable management failures
 -------------------------------------
 
 Adding or removing a variable may fail while processing individual
-partitions. The recovery behavior depends on the operation.
+partitions. The recovery behavior depends on the operation. See
+:doc:`failures` for details on the failure report.
 
-**Adding a variable**
+If ``add_variable`` fails
+~~~~~~~~~~~~~~~~~~~~~~~~~
 
 If a partition fails during ``add_variable``, ZCollection attempts to
 remove the arrays already created and revert the schema change before
@@ -193,7 +198,8 @@ In this situation, call ``drop_variable`` before reading the collection
 or view. Until cleanup is complete, some partitions may be missing an
 array declared by the schema.
 
-**Removing a variable**
+If ``drop_variable`` fails
+~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 If a partition fails during ``drop_variable``, the method raises
 :py:class:`~zcollection.PartitionErrors` and leaves the variable
@@ -206,13 +212,10 @@ complete the operation.
 Distributed execution
 ---------------------
 
-By default, ``add_variable`` and ``drop_variable`` use Dask
-(``distributed=True``).
+By default, ``add_variable`` and ``drop_variable`` process each partition
+in a separate Dask task. See :ref:`execution` for details on Dask
+execution and ``npartitions``.
 
-Each partition is processed in a separate task, with at most
-``npartitions`` tasks in progress at once.
-
-Immutable variables are handled differently: they are added and removed
-directly in the calling process, without a Dask task.
+Immutable variables are added and removed in the calling process.
 
 To display a progress bar for these operations, see :doc:`progress`.

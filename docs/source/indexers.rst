@@ -31,8 +31,8 @@ fields you want to query:
    installation commands.
 
 
-Index variable values
----------------------
+Indexing variable values
+------------------------
 
 :py:class:`~zcollection.indexers.VariableIndexer` indexes the values of
 existing variables. Each variable provides a field with the same name.
@@ -55,8 +55,8 @@ an indexer on the cycle and pass numbers with
     selection = passes.query(passes['pass_number'] == 4)
     rows = collection.load(selected_rows=selection, distributed=False)
 
-``passes['pass_number']`` refers to a field in a query. See `Write query
-expressions`_ to combine conditions.
+``passes['pass_number']`` refers to a field in a query. See
+`Writing query expressions`_ to combine conditions.
 
 Several values per row
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -97,7 +97,7 @@ and either station:
     [100 101 102]
 
 The last query matches measurement 101 through both station codes.
-``load()`` returns the full row only once, including both station values.
+``load`` returns the full row only once, including both station values.
 
 When indexing several variables, all two-dimensional variables must share
 the same additional dimension. Their values at corresponding positions
@@ -109,8 +109,8 @@ row; in a two-dimensional variable, it excludes the corresponding
 position.
 
 
-Index GeoHash cells
--------------------
+Indexing GeoHash cells
+----------------------
 
 :py:class:`~zcollection.indexers.GeoHashIndexer` indexes collection rows
 by the GeoHash cells containing their coordinates. A GeoHash code
@@ -142,9 +142,9 @@ To load rows in cells with the prefix ``u09``, use a collection containing
 
 The indexer reads the coordinates as follows:
 
-- Longitude and latitude have the same dimensions, in any order: the row
-  dimension and, optionally, one additional dimension, such as the pixels
-  of a swath.
+- Longitude and latitude have the same dimensions, in any order: the
+  partitioned dimension and, optionally, one additional dimension, such as
+  the pixels of a swath.
 - A row belongs to every cell that contains one of its coordinate pairs.
   With one pair per row, that is a single cell.
 - A pair with a fill value, NaN, or an infinite coordinate is ignored.
@@ -159,8 +159,8 @@ Pass one or more cell codes to ``geohash=``, as text or bytes:
 - A longer code selects its parent cell at the indexer's precision.
   For example, ``'u09tvx'`` selects ``'u09tv'`` at precision 5.
 
-Search an area
-~~~~~~~~~~~~~~
+Searching an area
+~~~~~~~~~~~~~~~~~
 
 To find rows in a geographic area, use
 :py:func:`pyinterp.geohash.bounding_boxes` to obtain the cells that
@@ -184,15 +184,15 @@ two (longitude, latitude) pairs:
 
 The selection includes rows in cells that intersect the area. Those cells
 may extend beyond its boundaries, and a selected row may also contain
-observations in other cells. To keep only observations inside the area,
+coordinate pairs in other cells. To keep only the pairs inside the area,
 filter the loaded coordinates.
 
 See the :doc:`GeoHash example <auto_examples/ex_geohash>` for a visual
 comparison of the selected cells and the geographic area.
 
 
-Load the selected rows
-----------------------
+Loading the selected rows
+-------------------------
 
 :py:meth:`~zcollection.indexers.Indexer.query` returns an
 :py:class:`~zcollection.indexers.IndexSelection`. Pass it to
@@ -202,10 +202,10 @@ Load the selected rows
 
     rows = collection.load(selected_rows=selection, distributed=False)
 
-- The rows follow collection order: first by partition key, then by row
+- The rows follow collection order: first by partition, then by row
   position within each partition.
 - Each matching row is loaded only once.
-- If no selected rows are available, ``load()`` returns ``None``.
+- If no selected rows are available, ``load`` returns ``None``.
 
 The selection can be reused. To load the matching rows in a view, pass it
 to :py:meth:`view.load(selected_rows=selection, distributed=False)
@@ -213,22 +213,22 @@ to :py:meth:`view.load(selected_rows=selection, distributed=False)
 are read.
 
 
-Write query expressions
------------------------
+Writing query expressions
+-------------------------
 
 :py:meth:`~zcollection.indexers.Indexer.query` selects rows with a PyArrow
 :py:class:`~pyarrow.dataset.Expression` on the fields. Write
 ``passes['pass_number']`` to refer to a field; it is equivalent to
 ``pyarrow.compute.field('pass_number')``. Without an expression,
-``query()`` selects every indexed row.
+``query`` selects every indexed row.
 
 Expressions work with every indexer. For GeoHash cells and prefixes, use
-``geohash=`` as described in `Index GeoHash cells`_.
+``geohash=`` as described in `Indexing GeoHash cells`_.
 
 You can build expressions using:
 
 - Comparisons: ``==``, ``!=``, ``<``, ``<=``, ``>``, and ``>=``.
-- ``isin()`` to match any of several values.
+- ``isin`` to match any of several values.
 - ``&`` (and) and ``|`` (or) to combine conditions, and ``~`` (not) to
   negate a condition.
 - Many :doc:`PyArrow compute functions <pyarrow:python/api/compute>` to
@@ -270,13 +270,13 @@ When writing an expression:
   expressions and raise ``ValueError``.
 - Use values compatible with the field's Arrow type. For example, comparing
   ``pass_number`` to ``'4'`` instead of ``4`` raises
-  ``pyarrow.ArrowNotImplementedError`` when calling ``query()``.
+  ``pyarrow.ArrowNotImplementedError`` when calling ``query``.
   See `Limitations and considerations`_ for date fields.
 - Use only the indexer's fields. A reference to another name raises
-  ``pyarrow.ArrowInvalid`` when calling ``query()``.
+  ``pyarrow.ArrowInvalid`` when calling ``query``.
 - Partition keys are fields only when the indexer records them. To
   restrict a query to particular partitions, use ``selected_partitions``
-  as described in `Inspect and select partitions`_.
+  as described in `Inspecting and selecting partitions`_.
 
 Use :py:attr:`indexer.fields <zcollection.indexers.Indexer.fields>` to
 check field names and their Arrow types. For example, ``cells.fields``
@@ -287,8 +287,8 @@ See :ref:`filtering by expressions <pyarrow:py-filter-expr>` in the PyArrow
 user guide for more examples.
 
 
-Inspect and select partitions
------------------------------
+Inspecting and selecting partitions
+-----------------------------------
 
 A **fragment** associates a set of field values with a contiguous slice
 of rows within a partition. To list the fragments of one partition, pass
@@ -296,9 +296,9 @@ its relative path to :py:meth:`~zcollection.indexers.Indexer.for_partition`.
 :py:meth:`collection.partitions(relative=True)
 <zcollection.collection.Collection.partitions>` returns these paths.
 
-For example, consider a collection using grouped sequence partitioning.
-Suppose ``passes`` covers a partition with four rows for cycle 1, with
-pass numbers 3, 4, 4, and 5:
+For example, consider a collection using :ref:`grouped sequence
+partitioning <grouped-sequence>`. Suppose ``passes`` covers a partition
+with four rows for cycle 1, with pass numbers 3, 4, 4, and 5:
 
 .. code-block:: python
 
@@ -330,8 +330,8 @@ Without an expression, ``passes.query(selected_partitions=[path])``
 selects every indexed row in that partition.
 
 
-Keep an indexer up to date
---------------------------
+Keeping an indexer up to date
+-----------------------------
 
 Reopen an existing indexer with
 :py:meth:`~zcollection.indexers.Indexer.open`, using the class that
@@ -362,7 +362,7 @@ update only partitions written by an insertion:
 
 An update with ``selected_partitions`` indexes those partitions again and
 keeps the others. If a selected partition no longer exists, the indexer
-removes it and logs a warning. Without this parameter, ``update()``
+removes it and logs a warning. Without this parameter, ``update``
 rebuilds the indexer from all current partitions of the collection.
 
 Use ``distributed=True`` to read and index partitions on Dask workers. To
@@ -375,8 +375,8 @@ to the same file sequentially: concurrent updates can overwrite each
 other's changes.
 
 
-Write your own indexer
-----------------------
+Writing your own indexer
+------------------------
 
 Subclass :py:class:`~zcollection.indexers.Indexer` to compute your own
 fields. Supply these two methods:
@@ -391,14 +391,14 @@ fields. Supply these two methods:
 Declare each field type as a NumPy dtype, such as
 ``numpy.dtype('datetime64[D]')`` or ``numpy.dtype('T')`` for
 variable-length text, or as ``pyarrow.binary(width)`` for fixed-width
-binary values. ``extract()`` returns the values with these types.
+binary values. ``extract`` returns the values with these types.
 
 The :py:attr:`~zcollection.indexers.Indexer.variables` attribute lists the
-input variables loaded for ``extract()``. Supply their names when
+input variables loaded for ``extract``. Supply their names when
 constructing the indexer.
 
 For example, the following indexer groups consecutive rows by day. It
-uses a one-dimensional ``time`` variable along the row dimension and
+uses a one-dimensional ``time`` variable along the partitioned dimension and
 assumes that every row has a valid time.
 Use :py:meth:`~zcollection.indexers.Indexer.update` to build the indexer
 and :py:meth:`~zcollection.indexers.Indexer.query` to select a day:
@@ -437,7 +437,7 @@ See :py:class:`~zcollection.indexers.Indexer` for the requirements on
 persistent settings.
 
 You can also subclass :py:class:`~zcollection.indexers.VariableIndexer`
-to filter the fragments returned by its ``extract()`` method. For example,
+to filter the fragments returned by its ``extract`` method. For example,
 to keep only pass fragments of at least three consecutive rows:
 
 .. code-block:: python
@@ -469,12 +469,15 @@ to keep only pass fragments of at least three consecutive rows:
 
 Fragment lengths are measured separately in each partition.
 
-Combine GeoHash cells with other fields
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Combining GeoHash cells with other fields
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 To combine geographic cells with other field values in a custom indexer,
-use these two functions:
+use these functions:
 
+- :py:func:`~zcollection.indexers.variable_fragments` groups consecutive
+  rows by the values of other variables, such as the cycle and pass
+  numbers.
 - :py:func:`~zcollection.indexers.extract_geohash` returns the fragments
   for the GeoHash cells occupied by rows in a partition, with a field
   named ``geohash``.
@@ -483,7 +486,7 @@ use these two functions:
 
 For example, consider a custom indexer that records the cycle number, the
 pass number, and the cell code at precision 5, in a field named ``cell``.
-With ``codes`` from `Search an area`_, select the rows of cycle 2 in the
+With ``codes`` from `Searching an area`_, select the rows of cycle 2 in the
 area:
 
 .. code-block:: python
@@ -510,7 +513,7 @@ Limitations and considerations
 - **Dates:** A ``datetime64[D]`` field uses Arrow's ``date32`` type.
   Compare it to a Python date, for example
   ``indexer['day'] == datetime.date(2026, 6, 12)``. For years 1 through
-  9999, ``day.item()`` converts a day returned by ``for_partition()`` to a
+  9999, ``day.item()`` converts a day returned by ``for_partition`` to a
   Python date.
 - **Days from xarray:** Converting a dataset from xarray may store a day
   variable with second precision. Its field is then a timestamp.
@@ -523,7 +526,7 @@ Limitations and considerations
   :py:meth:`~zcollection.indexers.Indexer.update` on a new indexer
   targeting an existing file raises ``FileExistsError``.
 
-If reading or indexing a partition fails, ``update()`` raises
+If reading or indexing a partition fails, ``update`` raises
 :py:class:`~zcollection.PartitionErrors` and leaves the index file
 unchanged. See :doc:`failures` for failure reporting.
 
@@ -546,13 +549,13 @@ rebuilt. The main changes are:
   <zcollection.indexers.Indexer.query>`.
 - Replace a list of values such as ``{'cycle_number': [2, 4]}`` with
   ``indexer['cycle_number'].isin([2, 4])``, and combine conditions on
-  several fields with ``&``. See `Write query expressions`_.
+  several fields with ``&``. See `Writing query expressions`_.
 - Pass the query result to :py:meth:`load(selected_rows=...)
   <zcollection.collection.Collection.load>` rather than ``load(indexer=...)``.
   Selections returned by the previous API remain accepted by
   ``selected_rows``.
 
-The new ``query()`` no longer accepts ``logical_op``, ``mask`` or
+The new ``query`` no longer accepts ``logical_op``, ``mask`` or
 ``only_partition_keys``.
 
 Instead of passing ``logical_op``, combine conditions directly in the
@@ -605,9 +608,9 @@ the partition ``day=1``:
     indexer.query(indexer['pass_number'] == 4, selected_partitions=['day=1'])
 
 The new indexer does not expose ``indexer.table`` or accept precomputed
-boolean masks. See `Write query expressions`_ for the available operations.
+boolean masks. See `Writing query expressions`_ for the available operations.
 
-With ``only_partition_keys=False``, the previous ``query()`` returned the
+With ``only_partition_keys=False``, the previous ``query`` returned the
 partition key and the indexed values together. The new selection groups
 fragments by relative partition path in :py:attr:`selection.partitions
 <zcollection.indexers.IndexSelection.partitions>`. Iterate over these
@@ -630,4 +633,4 @@ fragments to retrieve the indexed values and their row slices:
 Iterating over the selection itself yields partition keys and row slices,
 merging overlapping or adjacent slices.
 
-For computed fields, see `Write your own indexer`_.
+For computed fields, see `Writing your own indexer`_.

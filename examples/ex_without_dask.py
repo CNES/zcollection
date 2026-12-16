@@ -5,6 +5,7 @@ Working without a Dask cluster
 ZCollection can read, write, and update collections without a Dask cluster.
 This example shows how to perform these operations in the calling process,
 select specific partitions, and choose how to compute mapping results.
+See :ref:`execution` for the ``distributed`` parameter.
 """
 from __future__ import annotations
 
@@ -28,6 +29,11 @@ if TYPE_CHECKING:
 #
 # Start by creating a temporary directory and loading a sample dataset.
 # The remaining datasets will be inserted into the same collection.
+#
+# The generator yields 12 datasets, each with six rows, covering January
+# to June 2000. Each dataset contains a ``time`` variable with dimension
+# ``num_lines`` and two integer variables, ``var1`` and ``var2``, with
+# dimensions ``num_lines`` and ``num_pixels``.
 base_dir = str(pathlib.Path(tempfile.mkdtemp()) / 'my_collection')
 
 
@@ -56,7 +62,7 @@ for zds in itertools.islice(datasets, 5):
 pprint.pprint(sorted(collection.partitions(relative=True)))
 
 # %%
-# Reading data
+# Loading data
 # ------------
 #
 # The ``distributed`` and ``delayed`` parameters control different aspects
@@ -66,7 +72,7 @@ pprint.pprint(sorted(collection.partitions(relative=True)))
 # - ``delayed=False`` loads their values immediately into NumPy arrays.
 #
 # Using both gives a dataset backed by NumPy arrays, loaded in the
-# calling process.
+# calling process. See :doc:`/loading` for details.
 loaded = collection.load(delayed=False, distributed=False)
 assert loaded is not None
 print(type(loaded.variables['var1'].array).__name__)
@@ -87,7 +93,8 @@ print(loaded.variables['time'].values[[0, -1]])
 
 # %%
 # ``selected_partitions`` selects partitions by their paths, relative
-# to the collection's directory.
+# to the collection's directory. See :ref:`selecting-partitions` for
+# details.
 #
 # For example, load February 2000:
 loaded = collection.load(selected_partitions=['year=2000/month=02'],
@@ -101,13 +108,14 @@ print(loaded.variables['time'].values[[0, -1]])
 # ----------------------------
 #
 # :py:meth:`~zcollection.collection.Collection.update` can also process
-# selected partitions without a Dask cluster.
+# selected partitions without a Dask cluster. See :doc:`/updating` for
+# details.
 #
 # The following function sets ``var2`` to 1 wherever ``var1`` has
 # defined values.
-def ones(partition: zcollection.Dataset) -> dict[str, numpy.ndarray]:
+def ones(ds: zcollection.Dataset) -> dict[str, numpy.ndarray]:
     """Return a variable holding ones."""
-    return {'var2': partition.variables['var1'].values * 0 + 1}
+    return {'var2': ds.variables['var1'].values * 0 + 1}
 
 
 # Update only February, leaving the other partitions unchanged.
@@ -132,13 +140,13 @@ for month in ('01', '02'):
 # :py:class:`dask.bag.Bag` containing the results of a function applied
 # to each partition.
 #
-# The bag remains lazy until ``compute()`` is called. You can choose
+# The bag remains lazy until ``compute`` is called. You can choose
 # the scheduler independently of whether a Dask cluster is available.
+# See :doc:`/computing` for details.
 #
 # For example, compute the sum of ``var1`` in each partition using
 # the threaded scheduler:
-bag = collection.map(
-    lambda partition: float(partition.variables['var1'].values.sum()))
+bag = collection.map(lambda ds: float(ds.variables['var1'].values.sum()))
 pprint.pprint(bag.compute(scheduler='threads'))
 
 # %%
@@ -147,7 +155,7 @@ pprint.pprint(bag.compute(scheduler='threads'))
 #
 # .. note::
 #
-#    Without an explicit scheduler or a connected Dask client, a Dask
+#    Without an explicit scheduler or a current Dask client, a Dask
 #    bag uses the multiprocessing scheduler by default.
 #
 #    When running such computations from a Python script, place the

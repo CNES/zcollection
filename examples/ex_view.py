@@ -27,10 +27,14 @@ if TYPE_CHECKING:
 # --------------------------
 #
 # Start by creating a collection using the same approach as in
-# :ref:`Working with a collection <sphx_glr_auto_examples_ex_collection.py>`.
+# :doc:`Working with a collection </auto_examples/ex_collection>`.
 #
 # The example uses an in-memory file system and a local Dask cluster
 # with threads, allowing workers to share the same storage.
+#
+# The dataset contains 61 rows from January to June 2000: a ``time``
+# variable along ``num_lines``, and two floating-point variables, ``var1``
+# and ``var2``, along ``num_lines`` and ``num_pixels``.
 def create_dataset() -> zcollection.Dataset:
     """Create a dataset to record."""
     generator: Iterator[zcollection.Dataset] = \
@@ -50,7 +54,7 @@ collection: zcollection.Collection = zcollection.create_collection(
     zcollection.partitioning.Date(('time', ), resolution='M'),
     '/view_reference',
     filesystem=fs)
-collection.insert(zds, merge_callable=zcollection.merging.merge_time_series)
+collection.insert(zds)
 
 # %%
 # Creating a view
@@ -59,7 +63,7 @@ collection.insert(zds, merge_callable=zcollection.merging.merge_time_series)
 # A :py:class:`view <zcollection.view.View>` lets you store additional
 # variables derived from a collection without modifying that collection.
 #
-# The view references its source collection through a
+# The view refers to its reference collection through a
 # :py:class:`ViewReference <zcollection.view.ViewReference>` and accesses
 # its variables in read-only mode.
 #
@@ -71,7 +75,7 @@ view: zcollection.View = zcollection.create_view(
 
 # %%
 # By default, a view includes all partitions of its reference collection.
-# You can select a subset using the ``filters`` argument when creating it.
+# You can select a subset using the ``filters`` parameter when creating it.
 #
 # The new view has no variables of its own yet. Inspect its directory:
 pprint.pprint(fs.listdir('/my_view'))
@@ -97,7 +101,8 @@ print(sorted(zds.variables))
 # -----------------------------
 #
 # Use :py:meth:`~zcollection.view.View.add_variable` to add variables
-# to the view without changing its reference collection.
+# to the view without changing its reference collection. See
+# :ref:`view-variables` for details.
 #
 # Here, create ``var3`` using the schema of ``var2``, with a different name:
 var3_template: zcollection.meta.VariableSchema = zds.metadata(
@@ -121,7 +126,7 @@ zds.variables['var3'].values
 # %%
 # Use :py:meth:`~zcollection.view.View.update` to compute values for
 # the view's variables, following the same principle as updating a
-# collection.
+# collection. See :ref:`updating-views` for details.
 #
 # The function can read variables from both the view and its reference
 # collection, but writes only to the view.
@@ -132,8 +137,8 @@ view.update(
 
 # %%
 # As with collection updates, ``depth`` can be used to include
-# neighboring partitions in the computation. See :doc:`/computing`
-# for details on working with overlapping partitions.
+# neighboring partitions in the computation. See
+# :ref:`update-neighboring-partitions` for details.
 #
 # Load the view to inspect the updated values:
 zds = view.load()
@@ -265,6 +270,7 @@ print(tuple(view.partitions(filters=filters)))
 # The view is now synchronized and can be loaded again.
 # ``var3`` retains its computed values in the other partitions, but
 # its values in June are masked because that partition was rebuilt.
+# See :ref:`view-partitions` for details.
 zds = view.load()
 assert zds is not None
 zds.variables['var3'].values
@@ -276,7 +282,7 @@ zds.variables['var3'].values
 # :py:meth:`~zcollection.view.View.map` applies a function to each
 # partition without modifying the view.
 #
-# Like ``Collection.map``, it returns a Dask bag. Call ``compute()``
+# Like ``Collection.map``, it returns a Dask bag. Call ``compute``
 # to obtain the results.
 #
 # For example, calculate the mean of ``var1 + var2`` in each partition:
@@ -294,7 +300,7 @@ for partition, array in view.map(lambda ds: (  # type: ignore[arg-type]
 # -------------------
 #
 # Use :py:meth:`~zcollection.view.View.drop_variable` to remove a
-# variable belonging to the view.
+# variable belonging to the view. See :ref:`view-variables` for details.
 #
 # Here, remove ``var3``:
 view.drop_variable('var3')

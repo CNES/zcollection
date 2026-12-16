@@ -44,6 +44,8 @@ Installing ZCollection
       Add ``"pyinterp>=2026.11.0"`` to this command to build or update
       GeoHash indexers.
 
+      Install ``tqdm`` to display progress bars.
+
    .. tab-item:: pip
 
       ZCollection is available on PyPI::
@@ -56,6 +58,8 @@ Installing ZCollection
 
       To build or update GeoHash indexers, use the ``geohash`` extra, which
       installs both PyArrow and pyinterp.
+
+      To display progress bars, use the ``progress`` extra.
 
    .. tab-item:: From source
 

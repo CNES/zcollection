@@ -8,8 +8,8 @@ configuration and immutable variables are preserved.
 Calling ``drop_partitions`` without ``filters``, ``selected_partitions``
 or ``timedelta`` removes all partitions.
 
-The following examples use nine daily measurements divided into three
-segments containing three, two, and four samples.
+The following examples use nine daily samples divided into three segments
+of three, two, and four samples.
 
 .. jupyter-execute::
 
@@ -59,7 +59,8 @@ The following criteria can be combined:
 - ``timedelta`` selects partitions older than the specified duration,
   based on timestamps reported by the file system.
 
-Partitions must match all supplied criteria.
+Partitions must match all supplied criteria. See
+:ref:`selecting-partitions` for examples.
 
 For example, to remove the partition for segment 2, use
 :py:meth:`~zcollection.collection.Collection.partition_path` to build
@@ -77,15 +78,15 @@ The remaining partitions can be listed with:
     list(collection.partitions(relative=True))
 
 The method returns the paths of the removed partitions, relative to the
-collection. Partitions listed in the index but missing from storage
-are excluded from the returned paths.
+collection. Partitions listed in the :doc:`partition index <partition_index>`
+but missing from storage are excluded from the returned paths.
 
-See :doc:`failures` for details on how to retry a failed
-``drop_partitions`` operation.
+To retry a failed ``drop_partitions`` operation, see
+`Handling partition removal failures`_.
 
 
 File system timestamps
-^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~
 
 The ``timedelta`` parameter uses the creation time reported by the
 file system for each selected partition directory.
@@ -100,12 +101,31 @@ file system for each selected partition directory.
   have no timestamps, so using ``timedelta`` raises ``FileNotFoundError``.
 
 
+.. _removal-failures:
+
+Handling partition removal failures
+-----------------------------------
+
+If one or more partitions fail, ``drop_partitions`` raises
+:py:class:`~zcollection.PartitionErrors`. See :doc:`failures` for details
+on the failure report.
+
+To retry ``drop_partitions``, pass only the paths from ``failed`` and
+``not_attempted`` to ``selected_partitions``, without ``filters`` or
+``timedelta``. This limits the retry to those partitions.
+
+A retry with the same ``timedelta`` can select a different set of
+partitions. Additional partitions may have become old enough. On a
+local file system under Linux, partially removing a partition can also
+reset the timestamp used to determine its age (see
+`File system timestamps`_).
+
+
 Distributed execution
 ---------------------
 
-By default, ``drop_partitions`` uses Dask (``distributed=True``). Each
-partition is removed in a separate task, with at most ``npartitions``
-tasks in progress at once. By default, this limit is the number of Dask
-workers.
+By default, ``drop_partitions`` removes each partition in a separate
+Dask task. See :ref:`execution` for details on Dask execution and
+``npartitions``.
 
 To display a progress bar for this operation, see :doc:`progress`.

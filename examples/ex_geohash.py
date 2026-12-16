@@ -33,8 +33,8 @@ from zcollection.partitioning import Date
 
 
 # %%
-# Create the collection
-# ---------------------
+# Creating the collection
+# -----------------------
 #
 # Create two days of synthetic observations over the North Atlantic, with
 # one cycle of four passes per day. Each pass contains 200 observations
@@ -73,8 +73,8 @@ collection.insert(first, distributed=False)
 collection.insert(cycle(2), distributed=False)
 
 # %%
-# Build the indexer
-# -----------------
+# Building the indexer
+# --------------------
 #
 # At precision 3, a cell spans about 1.4 degrees of longitude and latitude.
 # Build the indexer from the longitude and latitude variables, then inspect
@@ -90,8 +90,8 @@ for (code, ), span in list(first_day)[:5]:
     print(code, span)
 
 # %%
-# Search an area
-# --------------
+# Searching an area
+# -----------------
 #
 # Find the GeoHash cells that intersect the area and load the observations
 # in those cells. Some cells extend beyond the area, so filter the loaded
@@ -160,14 +160,14 @@ matplotlib.pyplot.show()
 
 
 # %%
-# Combine cells with passes
-# -------------------------
+# Combining cells with passes
+# ---------------------------
 #
 # To identify passes with observations in the selected cells, build a custom
 # indexer with three fields: the cycle number, pass number, and cell code.
 # :py:func:`~zcollection.indexers.variable_fragments` first groups rows by
 # cycle and pass, then :py:func:`~zcollection.indexers.extract_geohash`
-# groups the rows of each of these intervals by cell.
+# groups the rows of each of these fragments by cell.
 @dataclasses.dataclass
 class PassCellIndexer(Indexer):
     precision: int = dataclasses.field(default=3, metadata={'persist': True})
@@ -225,8 +225,8 @@ matching_passes = {(int(cycle_number), int(pass_number))
 print(sorted(matching_passes))
 
 # %%
-# Add a day of observations
-# -------------------------
+# Adding a day of observations
+# ----------------------------
 #
 # Insert another day and update the GeoHash indexer only for the partitions
 # returned by insert(). The same query now includes observations from

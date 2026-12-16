@@ -5,22 +5,11 @@ Use :py:func:`zcollection.progress` to display progress bars when working
 with collections, views, and indexers, including during migration. Wrap
 the calls in a ``with zcollection.progress():`` block to enable the display.
 Each supported operation displays a separate bar. Progress bars work both
-with Dask and with ``distributed=False``.
+with Dask and with ``distributed=False``. Progress bars require the
+optional ``tqdm`` dependency; see :doc:`install`.
 
-Installation
-------------
-
-Progress reporting requires the optional ``tqdm`` dependency. Install it
-with pip::
-
-    $ pip install 'zcollection[progress]'
-
-Or, if you use conda::
-
-    $ conda install -c conda-forge tqdm
-
-Example
--------
+Displaying a progress bar
+-------------------------
 
 Create a collection with five partitions, insert the dataset, and double
 the values of the ``signal`` variable. Both the insertion and the update
@@ -52,8 +41,8 @@ will display a progress bar.
     )
 
 
-    def double(zds, *args, **kwargs):
-        return {'signal': zds['signal'].values * 2}
+    def double(ds):
+        return {'signal': ds['signal'].values * 2}
 
 
     with zcollection.progress():

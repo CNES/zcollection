@@ -29,6 +29,7 @@ variable.
    :maxdepth: 1
    :caption: Reading and processing data
 
+   loading
    indexers
    computing
    updating
