@@ -627,6 +627,22 @@ def test_constructor_rejects_an_unsized_secondary_dimension(
         )
 
 
+@pytest.mark.parametrize('size', [-1, 0])
+def test_add_dimension_refuses_a_size_that_is_not_positive(
+        local_fs,  # noqa: F811
+        size: int) -> None:
+    """A dimension added to a collection must have a positive size."""
+    zcol = create_test_collection(local_fs, delayed=False)
+
+    with pytest.raises(ValueError, match='must have a positive size'):
+        zcol.add_dimension(meta.Dimension('extra', size))
+
+    reopened = convenience.open_collection(str(local_fs.collection),
+                                           mode='w',
+                                           filesystem=local_fs.fs)
+    assert 'extra' not in reopened.metadata.dimensions
+
+
 @pytest.mark.parametrize('fs', ['local_fs', 's3_fs'])
 def test_collection_creation(
     fs,

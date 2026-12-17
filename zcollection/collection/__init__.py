@@ -869,7 +869,8 @@ class Collection(ReadOnlyCollection, WritableCollection):
 
         Raises:
             TypeError: If ``dimension`` is not a ``Dimension`` instance.
-            ValueError: If the dimension is already declared.
+            ValueError: If the dimension is already declared or its size is
+                not positive.
 
         Example:
             >>> import zcollection
@@ -881,6 +882,9 @@ class Collection(ReadOnlyCollection, WritableCollection):
             ... )
             >>> collection.add_dimension(new_dimension)
         """
+        if isinstance(dimension, meta.Dimension) and dimension.value <= 0:
+            raise ValueError(f'The dimension {dimension.name!r} must have a '
+                             f'positive size, not {dimension.value}.')
         _LOGGER.info(
             'Adding of the %r dimension to the collection'
             ' (size: %r, chunks: %r)', dimension.name, dimension.value,
