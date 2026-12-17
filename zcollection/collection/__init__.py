@@ -164,8 +164,8 @@ class Collection(ReadOnlyCollection, WritableCollection):
     the dataset to be read and updated without processing the whole collection.
 
     Args:
-        axis: The name of the variable used for partitioning. Its first
-            dimension is the partitioned dimension.
+        axis: The name of the axis variable. Its first dimension is the
+            partitioned dimension.
         ds: The dataset used to define the collection schema. Inserted
             datasets are validated against it. The partitioned dimension
             can vary in size; all other dimensions retain their declared sizes.
