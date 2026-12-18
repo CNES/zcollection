@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: "**"
+    branches: ["**"]
   pull_request:
-    branches: main
+    branches: [main]
 
 jobs:
   linux:
@@ -19,6 +19,8 @@ jobs:
     steps:
     - name: Checkout
       uses: actions/checkout@v7.0.1
+      with:
+        fetch-depth: 0
 
     - name: Setup Miniconda
       uses: mamba-org/setup-micromamba@v3.2.1
@@ -48,6 +50,8 @@ jobs:
     steps:
     - name: Checkout
       uses: actions/checkout@v7.0.1
+      with:
+        fetch-depth: 0
 
     - name: Setup Miniconda
       uses: mamba-org/setup-micromamba@v3.2.1
@@ -80,6 +84,8 @@ jobs:
     steps:
     - name: Checkout
       uses: actions/checkout@v7.0.1
+      with:
+        fetch-depth: 0
 
     - name: Setup Miniconda
       uses: mamba-org/setup-micromamba@v3.2.1

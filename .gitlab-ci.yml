@@ -181,7 +181,7 @@ conda-test:
   before_script: []
   # All branches share the Pages site and the development Conda channel.
   rules:
-    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "zarr-v3"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
     - if: '$CI_COMMIT_BRANCH'
       when: manual
       allow_failure: true
