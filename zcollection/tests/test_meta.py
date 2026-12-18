@@ -220,6 +220,20 @@ def test_deprecated_config() -> None:
         assert dim_chunks[dim] == -1
 
 
+def test_deprecated_config_reads_auto_chunks_as_minus_one() -> None:
+    """An old ``'auto'`` chunk size becomes ``-1``."""
+    root: pathlib.Path = pathlib.Path(__file__).parent
+    with root.joinpath('deprecated_dataset.json').open(
+            encoding='utf-8') as stream:
+        config: dict[str, Any] = json.load(stream)
+    dimension = config['dimensions'][0]
+    config['chunks'] = [[dimension, 'auto']]
+
+    ds = meta.DatasetSchema.from_deprecated_config(config)
+
+    assert ds.dim_chunks[dimension] == -1
+
+
 def test_pickle() -> None:
     """Test serialization with pickle."""
     root: pathlib.Path = pathlib.Path(__file__).parent

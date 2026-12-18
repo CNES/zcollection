@@ -106,14 +106,6 @@ def test_variable_attributes() -> None:
         'y': -1
     }, (1024, 1024)),
     ({
-        'x': 'auto',
-        'y': 'auto'
-    }, (1024, 1024)),
-    ({
-        'x': 512,
-        'y': 'auto'
-    }, (512, 1024)),
-    ({
         'x': 256,
         'y': 512
     }, (256, 512)),
@@ -152,48 +144,6 @@ def test_write_variable(
     )
     assert other.metadata() == var.metadata()
     assert numpy.all(other.values == var.values)
-
-
-@pytest.mark.parametrize(
-    ('block_size', 'chunks', 'blocks_number'),
-    [
-        # Everything fit in one block
-        (1048756, None, 1),
-        # Keep dimensions ``x`` and ``y`` together in one block.
-        (1048756 // 20, {
-            'x': -1,
-            'y': -1
-        }, 1),
-        # Halve the block size and split into two blocks along ``x``.
-        (1048756 // 2, {
-            'x': 512,
-            'y': 'auto'
-        }, 2),
-        # Halve the block size and split into two blocks along ``y``.
-        (1048756 // 2, {
-            'x': 1024,
-            'y': 'auto'
-        }, 2),
-    ])
-def test_write_variable_block_size_limit(
-    local_fs,  # noqa: F811
-    block_size,
-    chunks,
-    blocks_number,
-) -> None:
-    """Test the write_variable function with different block size limits."""
-    dim_size = 1024
-    var = create_variable((dim_size, dim_size))
-    storage.write_zarr_variable(('var', var),
-                                dirname=str(local_fs.root),
-                                fs=local_fs.fs,
-                                chunks=chunks,
-                                block_size_limit=block_size)
-    path = str(local_fs.root.joinpath('var'))
-    mapper = local_fs.get_mapper(path)
-    zarray = zarr.open_array(mapper, mode='a')
-
-    assert zarray.nchunks == blocks_number
 
 
 def test_write_zarr_group(
@@ -240,14 +190,6 @@ def test_write_group_metadata_checks_the_group_holds_the_variables(
         'x': -1,
         'y': 1024
     }, (1024, 1024)),
-    ({
-        'x': 'auto',
-        'y': 'auto'
-    }, (1024, 1024)),
-    ({
-        'x': 512,
-        'y': 'auto'
-    }, (512, 1024)),
 ])
 def test_update_zarr_array(
     local_fs,  # noqa: F811

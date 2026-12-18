@@ -178,7 +178,9 @@ Variables and datasets
 
 * Partitions use the compressor, filters, and fill value declared for each
   variable in the collection.
-* Dimensions other than the partitioned dimension must declare a size.
+* Dimensions other than the partitioned dimension must declare a positive
+  size. Chunk sizes must be a positive integer or ``-1``. Collections check
+  both when they are created or opened for writing.
 * Fill values must be compatible with the variable's data type and encoding.
   NaN and NaT fill values are now masked correctly.
 * Writing a masked value to a variable without a fill value raises
@@ -266,9 +268,15 @@ Deprecated APIs
 Removed APIs
 ^^^^^^^^^^^^
 
-* The :py:class:`.Dataset` constructor no longer accepts ``chunks`` or
-  ``block_size_limit``. Configure chunk sizes through :py:class:`.Dimension`
-  and the block-size limit through :py:class:`.DatasetSchema`.
+* The :py:class:`.Dataset` constructor no longer accepts ``chunks``. Configure
+  chunk sizes through :py:class:`.Dimension` in the collection schema, or
+  through :py:attr:`~.Dataset.dim_chunks` before calling
+  :py:func:`~zcollection.create_collection`.
+* ``block_size_limit`` has been removed from :py:class:`.Dataset` and
+  ``meta.Dataset``, together with ``meta.BLOCK_SIZE_LIMIT``.
+* ``'auto'`` is no longer a valid chunk size. A collection that declares
+  ``'auto'`` is read with ``-1`` when it is opened or migrated. Migrated
+  partitions keep their stored chunks.
 * :py:meth:`.Collection.insert` no longer accepts ``validate``. Compatibility
   checks for partitioned data can no longer be disabled.
 * ``new_variable`` has been removed. Use :py:meth:`.Variable.duplicate` to

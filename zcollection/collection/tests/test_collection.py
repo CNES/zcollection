@@ -627,20 +627,40 @@ def test_constructor_rejects_an_unsized_secondary_dimension(
         )
 
 
-@pytest.mark.parametrize('size', [-1, 0])
-def test_add_dimension_refuses_a_size_that_is_not_positive(
+@pytest.mark.parametrize(('dimension', 'message'), [
+    (meta.Dimension('extra', -1), 'is declared without a size'),
+    (meta.Dimension('extra', 0), 'must have a positive size'),
+    (meta.Dimension('extra', 10, 0), 'must be a positive int or -1'),
+])
+def test_add_dimension_refuses_an_invalid_dimension(
         local_fs,  # noqa: F811
-        size: int) -> None:
-    """A dimension added to a collection must have a positive size."""
+        dimension: meta.Dimension,
+        message: str) -> None:
+    """A dimension added to a collection must have a positive size and a
+    valid chunk size."""
     zcol = create_test_collection(local_fs, delayed=False)
 
-    with pytest.raises(ValueError, match='must have a positive size'):
-        zcol.add_dimension(meta.Dimension('extra', size))
+    with pytest.raises(ValueError, match=message):
+        zcol.add_dimension(dimension)
 
     reopened = convenience.open_collection(str(local_fs.collection),
                                            mode='w',
                                            filesystem=local_fs.fs)
     assert 'extra' not in reopened.metadata.dimensions
+
+
+def test_create_collection_takes_the_chunk_sizes_of_the_dataset(
+        local_fs) -> None:  # noqa: F811
+    """The collection schema declares the chunk sizes of the dataset, and
+    ``-1`` for the other dimensions."""
+    zds = reference.make_dataset()
+    zds.dim_chunks = {'num_lines': 10}
+    zcol = convenience.create_collection('time',
+                                         zds,
+                                         reference.make_partitioning(),
+                                         str(local_fs.collection),
+                                         filesystem=local_fs.fs)
+    assert zcol.metadata.dim_chunks == {'num_lines': 10, 'num_pixels': -1}
 
 
 @pytest.mark.parametrize('fs', ['local_fs', 's3_fs'])

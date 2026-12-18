@@ -196,29 +196,48 @@ def _immutable_path(partition_properties: PartitioningProperties, ) -> str:
     return fs_utils.join_path(partition_properties.dir, IMMUTABLE)
 
 
-def _check_sizes(ds: meta.DatasetSchema, main_dimension: str) -> None:
-    """Reject schemas with unspecified sizes outside the partitioned dimension.
-
-    The check runs only when opening a collection for writing. Older
-    collections may record no dimension sizes, so opening them read-only
-    skips this validation.
+def _check_dimension(dimension: meta.Dimension, main_dimension: str) -> None:
+    """Reject a dimension whose size or chunk size is invalid.
 
     Args:
-        ds: The collection schema.
-        main_dimension: The partitioned dimension.
+        dimension: The dimension to check.
+        main_dimension: The partitioned dimension, whose size is not checked.
 
     Raises:
-        ValueError: If a dimension other than the partitioned dimension
-            has no declared size.
+        ValueError: If a dimension other than the partitioned dimension has
+            no declared size or a size that is not positive, or if the chunk
+            size is not a positive int or ``-1``.
     """
-    for dimension in ds.dimensions.values():
-        if dimension.name != main_dimension and dimension.value < 0:
+    if dimension.name != main_dimension:
+        if dimension.value == -1:
             raise ValueError(
                 f'The dimension {dimension.name!r} is declared without a '
                 f'size. Only {main_dimension!r}, the dimension the '
                 'collection is partitioned along, grows as measurements '
                 'arrive; every other size holds for the life of the '
                 'collection and an insertion is measured against it.')
+        if dimension.value <= 0:
+            raise ValueError(f'The dimension {dimension.name!r} must have a '
+                             f'positive size, not {dimension.value}.')
+    chunks = dimension.chunks
+    if type(chunks) is not int or (chunks != -1 and chunks <= 0):
+        raise ValueError(
+            f'The chunk size of the dimension {dimension.name!r} must be a '
+            f'positive int or -1, not {chunks!r}.')
+
+
+def _check_schema(ds: meta.DatasetSchema, main_dimension: str) -> None:
+    """Reject schemas with an invalid dimension.
+
+    Args:
+        ds: The collection schema.
+        main_dimension: The partitioned dimension.
+
+    Raises:
+        ValueError: If a dimension is invalid, see :func:`_check_dimension`.
+    """
+    for dimension in ds.dimensions.values():
+        _check_dimension(dimension, main_dimension)
 
 
 def _check_fill_values(ds: meta.DatasetSchema) -> None:
@@ -388,11 +407,11 @@ class BaseCollection(abc.ABC):
         """Return whether this instance holds the collection lock."""
         return self.synchronizer.is_locked()
 
-    #: Where ``selected_variables`` names are looked up, for error messages.
+    #: The owner of the variables, as named in error messages.
     _VARIABLES_OWNER = 'the collection'
 
     def _known_variables(self) -> set[str]:
-        """Return the names that ``selected_variables`` can contain."""
+        """Return the names of the variables of the collection."""
         return set(self.metadata.variables)
 
     def _check_selected_variables(
@@ -407,7 +426,7 @@ class BaseCollection(abc.ABC):
             The names, unchanged.
 
         Raises:
-            ValueError: If a name is not a variable of the collection.
+            ValueError: If a name is unknown, see :meth:`_known_variables`.
         """
         if names is None:
             return None
@@ -1097,8 +1116,10 @@ class ReadOnlyCollection(BaseCollection):
         ds = meta.DatasetSchema.from_config(data=ds.get_config())
         ds.dimensions[main_dimension].value = -1
 
+        # Older collections may record no dimension sizes; they can still be
+        # opened read-only.
         if (mode or 'w') == 'w':
-            _check_sizes(ds, main_dimension)
+            _check_schema(ds, main_dimension)
             _check_fill_values(ds)
 
         self._settings = CollectionSettings(mode or 'w',

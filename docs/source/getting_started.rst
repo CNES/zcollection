@@ -88,9 +88,12 @@ Chunk sizes
     can reduce storage requests when reading large amounts of data.
 
     When data is loaded lazily as Dask arrays, the Dask chunks follow the
-    stored Zarr chunks. A collection created from a dataset with
-    :py:func:`~zcollection.create_collection` uses ``-1`` for every
-    dimension.
+    stored Zarr chunks.
+
+    :py:func:`~zcollection.create_collection` takes the chunk sizes from the
+    :py:attr:`~.Dataset.dim_chunks` attribute of the dataset, for example
+    ``ds.dim_chunks = {'num_lines': 10}``, and uses ``-1`` for the other
+    dimensions.
 
     The declared size and chunk size of a dimension are fixed.
 

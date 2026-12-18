@@ -133,7 +133,6 @@ def write_zarr_variable(
     dirname: str,
     fs: fsspec.AbstractFileSystem,
     *,
-    block_size_limit: int | None = None,
     chunks: meta.DimensionType | None = None,
 ) -> None:
     """Write a variable to a Zarr dataset.
@@ -145,8 +144,6 @@ def write_zarr_variable(
         args: The variable name and the variable to write.
         dirname: The target directory.
         fs: The target file system.
-        block_size_limit: Maximum block size in bytes. Defaults to
-            :data:`zcollection.meta.BLOCK_SIZE_LIMIT`.
         chunks: Chunk sizes for each dimension. If ``None``, use the default
             chunk sizes.
     """
@@ -159,13 +156,12 @@ def write_zarr_variable(
             variable.array)
 
     # Use the configured chunk sizes, or the defaults if none were provided.
-    block_size_limit = block_size_limit or meta.BLOCK_SIZE_LIMIT
-    var_chunks: dict[int, int | str] = dict.fromkeys(range(
+    var_chunks: dict[int, int] = dict.fromkeys(range(
         variable.ndim), -1) if chunks is None else {
             ix: chunks.get(dim, -1)
             for ix, dim in enumerate(variable.dimensions)
         }
-    data = data.rechunk(chunks=var_chunks, block_size_limit=block_size_limit)
+    data = data.rechunk(chunks=var_chunks)
 
     try:
         _to_zarr(data,
@@ -245,7 +241,6 @@ def write_zarr_group(
                     write_zarr_variable,
                     iterables,
                     chunks=zds.dim_chunks,
-                    block_size_limit=zds.block_size_limit,
                     dirname=dirname,
                     fs=fs)
                 execute_transaction(client, futures)
@@ -256,7 +251,6 @@ def write_zarr_group(
                     dirname,
                     fs,
                     chunks=zds.dim_chunks,
-                    block_size_limit=zds.block_size_limit,
                 ) for item in zds.variables.items())
 
         write_group_metadata(zds.attrs, zds.variables, dirname, fs)
@@ -285,7 +279,6 @@ def write_dataset(
     """
     kwargs: dict[str, Any] = {
         'chunks': zds.dim_chunks,
-        'block_size_limit': zds.block_size_limit,
     }
     if parallel:
         write = dask.delayed(write_zarr_variable, pure=False)

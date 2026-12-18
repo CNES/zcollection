@@ -19,9 +19,6 @@ if TYPE_CHECKING:
 
     from .type_hints import DTypeLike
 
-#: Block size limit used with dask arrays. (128 MiB)
-BLOCK_SIZE_LIMIT = 134217728
-
 #: Type alias for dataset dimensions.
 DimensionType = dict[str, int]
 
@@ -108,7 +105,9 @@ class Dimension:
     Args:
         name: The dimension name.
         value: The dimension size, or ``-1`` if unspecified.
-        chunks: The chunk size along the dimension.
+        chunks: The number of elements per chunk along the dimension, or
+            ``-1`` for a single chunk spanning the dimension. Defaults to
+            ``-1``.
     """
     __slots__ = ('chunks', 'name', 'value')
 
@@ -273,16 +272,14 @@ class DatasetSchema:
             and chunk sizes.
         variables: The :py:class:`VariableSchema` objects for the variables.
         attrs: The dataset :py:class:`Attribute` objects. Defaults to ``None``.
-        block_size_limit: The maximum size in bytes of a data chunk.
     """
-    __slots__ = ('attrs', 'block_size_limit', 'dimensions', 'variables')
+    __slots__ = ('attrs', 'dimensions', 'variables')
 
     def __init__(self,
                  dimensions: Sequence[Dimension],
                  variables: Sequence[VariableSchema],
                  *,
-                 attrs: Sequence[Attribute] | None = None,
-                 block_size_limit: int | None = None) -> None:
+                 attrs: Sequence[Attribute] | None = None) -> None:
         #: Dimensions of the dataset.
         self.dimensions: dict[str, Dimension] = {
             item.name: item
@@ -297,9 +294,6 @@ class DatasetSchema:
 
         #: Attributes of the dataset.
         self.attrs = list(attrs or [])
-
-        #: Maximum data chunk size.
-        self.block_size_limit: int = block_size_limit or BLOCK_SIZE_LIMIT
 
     @property
     def dim_chunks(self) -> DimensionType:
@@ -360,8 +354,6 @@ class DatasetSchema:
             tuple(item.get_config() for item in self.dimensions.values()),
             'variables':
             variables,
-            'block_size_limit':
-            self.block_size_limit,
         }
 
     def add_dimension(self, dimension: Dimension) -> None:
@@ -447,12 +439,13 @@ class DatasetSchema:
             tuple(
                 VariableSchema.from_config(item)
                 for item in data['variables']),
-            attrs=tuple(Attribute.from_config(item) for item in data['attrs']),
-            block_size_limit=data.get('block_size_limit'))
+            attrs=tuple(Attribute.from_config(item) for item in data['attrs']))
 
     @staticmethod
     def from_deprecated_config(data: dict[str, Any]) -> DatasetSchema:
         """Create a dataset schema from an older configuration format.
+
+        A chunk size of ``'auto'`` becomes ``-1``.
 
         Args:
             data: The older dataset configuration.
@@ -460,7 +453,10 @@ class DatasetSchema:
         Returns:
             The new dataset schema.
         """
-        chunks = dict(data.get('chunks', []))
+        chunks = {
+            name: -1 if size == 'auto' else size
+            for name, size in data.get('chunks', [])
+        }
         return DatasetSchema(
             tuple(
                 Dimension.from_config((item, -1, chunks.get(item, -1)))
@@ -469,7 +465,6 @@ class DatasetSchema:
                 VariableSchema.from_config(item)
                 for item in data['variables']),
             attrs=tuple(Attribute.from_config(item) for item in data['attrs']),
-            block_size_limit=data.get('block_size_limit'),
         )
 
     def missing_variables(self, other: DatasetSchema) -> tuple[str, ...]:

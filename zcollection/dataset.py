@@ -27,7 +27,7 @@ import xarray.conventions
 from . import meta, representation
 from ._utils import string_tuple_or_none
 from .compressed_array import CompressedArray
-from .meta import BLOCK_SIZE_LIMIT, Attribute, Dimension, DimensionType
+from .meta import Attribute, Dimension, DimensionType
 from .variable import Array, DelayedArray, Variable
 
 if TYPE_CHECKING:
@@ -184,7 +184,6 @@ class Dataset:
     """
     __slots__ = (
         'attrs',
-        'block_size_limit',
         'delayed',
         'dim_chunks',
         'dimensions',
@@ -216,10 +215,7 @@ class Dataset:
         # Update dimension sizes from the shape of each variable.
         delayed = _update_dimensions(self, delayed)
 
-        #: Maximum data chunk size
-        self.block_size_limit = BLOCK_SIZE_LIMIT
-
-        #: Chunk size for each dimension
+        #: Chunk sizes by dimension name, used when the dataset is written.
         self.dim_chunks: DimensionType = {}
 
         #: The representation used for dataset variables.
@@ -253,14 +249,14 @@ class Dataset:
 
     def __getstate__(self) -> tuple[Any, ...]:
         return (self.dimensions, self.variables, self.attrs, self.dim_chunks,
-                self.block_size_limit, self.delayed)
+                self.delayed)
 
     def __setstate__(
         self, state: tuple[DimensionType, VariableType, AttributeType,
-                           DimensionType, int, bool]
+                           DimensionType, bool]
     ) -> None:
         (self.dimensions, self.variables, self.attrs, self.dim_chunks,
-         self.block_size_limit, self.delayed) = state
+         self.delayed) = state
 
     @property
     def nbytes(self) -> int:
@@ -372,7 +368,6 @@ class Dataset:
                 for dim, size in self.dimensions.items()),
             tuple(item.metadata() for item in self.variables.values()),
             attrs=self.attrs,
-            block_size_limit=self.block_size_limit,
         )
 
     @staticmethod
@@ -454,13 +449,12 @@ class Dataset:
                   if key in variables))
 
     def copy_properties(self, ds: Dataset | meta.DatasetSchema):
-        """Copy chunk and block settings from another dataset.
+        """Copy the chunk sizes from another dataset or a dataset schema.
 
         Args:
-            ds: The dataset providing these settings.
+            ds: The dataset or dataset schema providing the chunk sizes.
         """
         self.dim_chunks = ds.dim_chunks
-        self.block_size_limit = ds.block_size_limit
 
     def fill_attrs(self, mds: meta.DatasetSchema) -> None:
         """Apply metadata attributes to the dataset and its variables.

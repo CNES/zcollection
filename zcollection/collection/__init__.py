@@ -41,6 +41,7 @@ from .abc import (
     ReadOnlyCollection,
     RowSelection,
     WritableCollection,
+    _check_dimension,
 )
 from .callable_objects import (
     PartitionInfo,
@@ -869,8 +870,8 @@ class Collection(ReadOnlyCollection, WritableCollection):
 
         Raises:
             TypeError: If ``dimension`` is not a ``Dimension`` instance.
-            ValueError: If the dimension is already declared or its size is
-                not positive.
+            ValueError: If the dimension is already declared, its size is
+                not positive, or its chunk size is invalid.
 
         Example:
             >>> import zcollection
@@ -882,9 +883,10 @@ class Collection(ReadOnlyCollection, WritableCollection):
             ... )
             >>> collection.add_dimension(new_dimension)
         """
-        if isinstance(dimension, meta.Dimension) and dimension.value <= 0:
-            raise ValueError(f'The dimension {dimension.name!r} must have a '
-                             f'positive size, not {dimension.value}.')
+        if not isinstance(dimension, meta.Dimension):
+            raise TypeError(
+                f'Dimension must be a Dimension, not {type(dimension)}')
+        _check_dimension(dimension, self.dimension)
         _LOGGER.info(
             'Adding of the %r dimension to the collection'
             ' (size: %r, chunks: %r)', dimension.name, dimension.value,

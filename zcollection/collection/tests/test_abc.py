@@ -3,26 +3,53 @@
 # All rights reserved. Use of this source code is governed by a
 # BSD-style license that can be found in the LICENSE file.
 """Checks shared by collections and views."""
+from typing import Any
+
 import numcodecs
+import numpy
 import pytest
 
 from ... import meta, view
 from ...tests.data import KEYS, create_target
 from ...tests.fs import local_fs  # noqa: F401
-from ..abc import _check_fill_values, _check_sizes
+from ..abc import _check_fill_values, _check_schema
 
 
-def test_a_dimension_declared_without_a_size_is_refused() -> None:
-    """Only the partitioned dimension can have an unspecified size."""
-    schema = meta.DatasetSchema(
-        dimensions=[meta.Dimension('row', -1),
-                    meta.Dimension('pixel', 2)],
-        variables=[])
-    _check_sizes(schema, 'row')
-    schema.dimensions['pixel'].value = -1
+def _schema(chunks: Any = -1) -> meta.DatasetSchema:
+    """Return a schema with a ``row`` and a ``pixel`` dimension."""
+    dimensions = [
+        meta.Dimension('row', -1),
+        meta.Dimension('pixel', 600, chunks),
+    ]
+    return meta.DatasetSchema(dimensions=dimensions, variables=[])
 
-    with pytest.raises(ValueError, match="'pixel' is declared without a size"):
-        _check_sizes(schema, 'row')
+
+@pytest.mark.parametrize(('size', 'message'),
+                         [(-1, "'pixel' is declared without a size"),
+                          (0, "'pixel' must have a positive size")])
+def test_a_dimension_without_a_positive_size_is_refused(
+        size: int, message: str) -> None:
+    """Only the partitioned dimension can have a size that is not positive."""
+    schema = _schema()
+    _check_schema(schema, 'row')
+    schema.dimensions['pixel'].value = size
+
+    with pytest.raises(ValueError, match=message):
+        _check_schema(schema, 'row')
+
+
+@pytest.mark.parametrize('chunks', [-1, 10])
+def test_a_valid_chunk_size_is_accepted(chunks: int) -> None:
+    """A chunk size is a positive int or ``-1``."""
+    _check_schema(_schema(chunks), 'row')
+
+
+@pytest.mark.parametrize('chunks', [0, -2, 150.0, numpy.int64(150), 'auto'])
+def test_an_invalid_chunk_size_is_refused(chunks: object) -> None:
+    """Any other chunk size is refused."""
+    with pytest.raises(ValueError,
+                       match="'pixel' must be a positive int or -1"):
+        _check_schema(_schema(chunks), 'row')
 
 
 def test_a_value_marking_an_absence_its_filters_lose_is_refused() -> None:
